@@ -267,6 +267,8 @@ ctest --test-dir test/build --output-on-failure
 
 ## ⬆️ Coming from version 3
 
+Version 3 is kept as the release [v3.0.1](https://github.com/nimaltd/ws28xx/releases/tag/v3.0.1), for a project that stays on it.
+
 | Was | Is now |
 |---|---|
 | `WS28XX_HandleTypeDef` | `ws28xx_t`, and `uint8_t memory[WS28XX_SIZE(count)]` beside it |
