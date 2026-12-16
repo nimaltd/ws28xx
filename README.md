@@ -70,7 +70,7 @@ Run the same command again. Every file is replaced, and your settings in `ws28xx
 By default you get the newest code on `main`. To hold a project on one version, add `--ref` with a commit:
 
 ```bash
-libnima nimaltd/ws28xx --ref b9f77a8
+libnima nimaltd/ws28xx --ref 2ffe03e
 ```
 
 ### Or copy the files in by hand
