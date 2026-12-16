@@ -17,16 +17,72 @@ target_compile_features(ws28xx PUBLIC c_std_11)
 add_library(unity STATIC unity/unity.c)
 target_include_directories(unity PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/unity)
 
-# ws28xx has no settings, so one build covers it all. The test file has a timer
-# and a DMA of its own, which keep the time each frame takes.
+set(WS28XX_WARNINGS -Wall -Wextra -Wpedantic -Werror -Wundef)
+
+# The test file has a timer and a DMA of its own, which keep the time each frame
+# takes. With ws28xx_config.h exactly as it ships:
 add_executable(test_ws28xx test_ws28xx.c)
 target_link_libraries(test_ws28xx PRIVATE ws28xx unity)
 target_include_directories(test_ws28xx PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stub)
 
 if(CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
-    set(WS28XX_WARNINGS -Wall -Wextra -Wpedantic -Werror -Wundef)
     target_compile_options(ws28xx PRIVATE ${WS28XX_WARNINGS})
     target_compile_options(test_ws28xx PRIVATE ${WS28XX_WARNINGS})
 endif()
 
 add_test(NAME ws28xx COMMAND test_ws28xx)
+
+# One build of the suite, with the settings given. Defining WS28XX_CONFIG_H, the
+# include guard of ws28xx_config.h, skips the shipped file, and the build then
+# gives every setting itself. The definitions are PUBLIC so the test file is
+# built with the same settings as the library it tests.
+function(ws28xx_suite name)
+    add_library(ws28xx_${name} STATIC ${CMAKE_CURRENT_SOURCE_DIR}/../src/ws28xx.c)
+    target_include_directories(ws28xx_${name} PUBLIC
+        ${CMAKE_CURRENT_SOURCE_DIR}/../src
+        ${CMAKE_CURRENT_SOURCE_DIR}/stub)
+    target_compile_definitions(ws28xx_${name} PUBLIC WS28XX_CONFIG_H ${ARGN})
+    target_compile_features(ws28xx_${name} PUBLIC c_std_11)
+
+    add_executable(test_ws28xx_${name} test_ws28xx.c)
+    target_link_libraries(test_ws28xx_${name} PRIVATE ws28xx_${name} unity)
+    target_include_directories(test_ws28xx_${name} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stub)
+
+    if(CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
+        target_compile_options(ws28xx_${name} PRIVATE ${WS28XX_WARNINGS})
+        target_compile_options(test_ws28xx_${name} PRIVATE ${WS28XX_WARNINGS})
+    endif()
+
+    add_test(NAME ws28xx_${name} COMMAND test_ws28xx_${name})
+endfunction()
+
+# The times ws28xx_config.h ships.
+set(WS28XX_TIMES
+    WS28XX_BIT_NS=1250U
+    WS28XX_ZERO_NS=300U
+    WS28XX_ONE_NS=700U
+    WS28XX_RESET_US=280U)
+
+# Every other order.
+foreach(order RGB BRG BGR RBG GBR)
+    string(TOLOWER ${order} lower)
+    ws28xx_suite(${lower} WS28XX_ORDER=WS28XX_ORDER_${order} ${WS28XX_TIMES})
+endforeach()
+
+# A WS2811 wired for its slow speed: a bit twice as long, and the short reset.
+ws28xx_suite(slow
+    WS28XX_ORDER=WS28XX_ORDER_RGB
+    WS28XX_BIT_NS=2500U
+    WS28XX_ZERO_NS=500U
+    WS28XX_ONE_NS=1200U
+    WS28XX_RESET_US=50U)
+
+# Times that slow clocks cannot keep apart: a 0 that rounds to no count, a 1 as
+# long as a 0, and a 1 as long as the bit. 48 MHz, which most tests use, still
+# keeps them apart.
+ws28xx_suite(short_zero WS28XX_ORDER=WS28XX_ORDER_GRB
+    WS28XX_BIT_NS=1250U WS28XX_ZERO_NS=50U WS28XX_ONE_NS=700U WS28XX_RESET_US=280U)
+ws28xx_suite(close WS28XX_ORDER=WS28XX_ORDER_GRB
+    WS28XX_BIT_NS=1250U WS28XX_ZERO_NS=300U WS28XX_ONE_NS=310U WS28XX_RESET_US=280U)
+ws28xx_suite(long_one WS28XX_ORDER=WS28XX_ORDER_GRB
+    WS28XX_BIT_NS=1250U WS28XX_ZERO_NS=300U WS28XX_ONE_NS=1230U WS28XX_RESET_US=280U)

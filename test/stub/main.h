@@ -41,6 +41,7 @@
 
 /* The values the HAL has. */
 #define TIM_CR1_CEN             (0x1UL << 0U)
+#define TIM_EGR_UG              (0x1UL << 0U)
 
 #define TIM_CHANNEL_1           0x00000000U
 #define TIM_CHANNEL_2           0x00000004U
@@ -50,7 +51,15 @@
 
 #define TIM_DMA_ID_CC1          ((uint16_t)0x0001)
 
-#define __HAL_TIM_GET_AUTORELOAD(__HANDLE__)  ((__HANDLE__)->Instance->ARR)
+/* As the HAL has them: the period goes into the handle as well. */
+#define __HAL_TIM_SET_PRESCALER(__HANDLE__, __PRESC__) ((__HANDLE__)->Instance->PSC = (__PRESC__))
+#define __HAL_TIM_SET_AUTORELOAD(__HANDLE__, __AUTORELOAD__)                                          \
+    do                                                                                                \
+    {                                                                                                 \
+        (__HANDLE__)->Instance->ARR = (__AUTORELOAD__);                                               \
+        (__HANDLE__)->Init.Period   = (__AUTORELOAD__);                                               \
+    }                                                                                                 \
+    while (0)
 
 /*
  * ****************************************************************************************************
@@ -89,8 +98,10 @@ typedef enum
  */
 typedef struct
 {
-    __IO uint32_t CR1; /**< Control, with the counter's enable. */
-    __IO uint32_t ARR; /**< The period, less one.               */
+    __IO uint32_t CR1; /**< Control, with the counter's enable.       */
+    __IO uint32_t EGR; /**< Events: UG loads the prescaler and period. */
+    __IO uint32_t PSC; /**< The prescaler, the clock's divider less 1. */
+    __IO uint32_t ARR; /**< The period, less one.                     */
 
 } TIM_TypeDef;
 
@@ -106,12 +117,23 @@ typedef struct
 
 /*****************************************************************************************************/
 /**
+ * @brief What the HAL keeps of a timer's setup, as far as the library touches it.
+ */
+typedef struct
+{
+    uint32_t Period; /**< The period, less one. */
+
+} TIM_Base_InitTypeDef;
+
+/*****************************************************************************************************/
+/**
  * @brief A timer, as CubeMX sets it up.
  */
 typedef struct
 {
-    TIM_TypeDef       *Instance; /**< Its registers.                       */
-    DMA_HandleTypeDef *hdma[7];  /**< The DMA linked to each of its requests. */
+    TIM_TypeDef          *Instance; /**< Its registers.                          */
+    TIM_Base_InitTypeDef Init;      /**< Its setup.                              */
+    DMA_HandleTypeDef    *hdma[7];  /**< The DMA linked to each of its requests. */
 
 } TIM_HandleTypeDef;
 

@@ -38,20 +38,13 @@
 #define WS28XX_LEAD             2U
 #define WS28XX_TAIL             2U
 
-/* The high time of a 0 and of a 1, in hundredths of the bit, which is 1.25 us:
-   0.3 us and 0.7 us. Every chip's datasheet takes them: the high of a 0 is 0.25
-   to 0.38 us in all of them, and the high of a 1 is 0.65 to 0.75 us. */
-#define WS28XX_ZERO_HIGH        24U
-#define WS28XX_ONE_HIGH         56U
+/* The slowest timer clock: a count of 125 ns, so each time is within 63 ns of
+   what ws28xx_config.h asks, which the chips allow either way. */
+#define WS28XX_MHZ_MIN          8U
 
-/* The timer counts in a bit: from 8 MHz, where a count is as long as the
-   tolerance, to the most that keeps the high of a 1 in a byte, 364 MHz. */
-#define WS28XX_PERIOD_MIN       10U
-#define WS28XX_PERIOD_MAX       456U
-
-/* The low after a frame that makes the LEDs take it. 50 us for the first chips,
-   280 us for the WS2812B of today, the WS2813 and the WS2815. */
-#define WS28XX_RESET_US         280U
+/* The most timer counts the high of a 1 may take, as the DMA hands the timer a
+   byte. A faster clock is divided by the prescaler until it fits. */
+#define WS28XX_HIGH_MAX         255U
 
 /* A frame still going after this many of its gaps has stopped for good. */
 #define WS28XX_STUCK            4U
@@ -62,7 +55,8 @@
  * ****************************************************************************************************
 */
 
-/* Where red, green and blue go among the three bytes of an LED, for each order. */
+/* Where red, green and blue go among the three bytes of an LED, for each order.
+   WS28XX_ORDER picks one row, at build time. */
 static const uint8_t ws28xx_place[][3] = {
     [WS28XX_ORDER_GRB] = { 1U, 0U, 2U },
     [WS28XX_ORDER_RGB] = { 0U, 1U, 2U },
@@ -100,6 +94,7 @@ static const uint8_t ws28xx_gamma[256] = {
  * ****************************************************************************************************
 */
 
+static uint32_t     ws28xx_counts(uint16_t mhz, uint32_t ns, uint32_t divide);
 static void         ws28xx_put(ws28xx_t *handle, uint16_t index, uint32_t color);
 static ws28xx_err_t ws28xx_wait(const ws28xx_t *handle);
 static void         ws28xx_encode(ws28xx_t *handle);
@@ -115,23 +110,28 @@ static ws28xx_err_t ws28xx_send(ws28xx_t *handle);
 /**
  * @brief Set up a strip and switch every LED off, at full brightness.
  *
- * The timer runs in PWM mode, with a period of 1.25 us set in CubeMX, and its
- * channel has a DMA from memory to the timer, see the README. The line is held
- * low for the reset first, then a frame of black goes out, so it takes a few ms.
+ * The timer runs in PWM mode and its channel has a DMA from memory to the timer,
+ * see the README. Its prescaler and period are set here, from its clock, for a
+ * bit of WS28XX_BIT_NS. The line is held low for the reset first, then a frame
+ * of black goes out, so it takes a few ms.
  *
  * @param[out] handle   Handle to set up.
  * @param[in]  htim     The timer, from CubeMX.
+ * @param[in]  mhz      The timer's clock in MHz: APB1 or APB2 Timer clocks in CubeMX, by its bus.
  * @param[in]  channel  TIM_CHANNEL_1 to TIM_CHANNEL_4, the one wired to the strip.
- * @param[in]  order    The order the strip takes red, green and blue in.
  * @param[in]  memory   WS28XX_SIZE(count) bytes, kept for as long as the strip is used.
  * @param[in]  count    LEDs on the strip, 1 to WS28XX_MAX.
  * @return WS28XX_ERR_NONE, or the WS28XX_ERR_ value that says what went wrong.
  */
-ws28xx_err_t ws28xx_init(ws28xx_t *handle, TIM_HandleTypeDef *htim, uint32_t channel,
-                         ws28xx_order_t order, uint8_t *memory, uint16_t count)
+ws28xx_err_t ws28xx_init(ws28xx_t *handle, TIM_HandleTypeDef *htim, uint16_t mhz, uint32_t channel,
+                         uint8_t *memory, uint16_t count)
 {
-    ws28xx_err_t err = WS28XX_ERR_INVALID;
+    ws28xx_err_t err    = WS28XX_ERR_INVALID;
+    uint32_t     divide = 1U;
     uint32_t     period;
+    uint32_t     zero;
+    uint32_t     one;
+    uint32_t     bit_ns;
     uint32_t     slots;
 
     assert_param(handle != NULL);
@@ -144,30 +144,46 @@ ws28xx_err_t ws28xx_init(ws28xx_t *handle, TIM_HandleTypeDef *htim, uint32_t cha
     /* Runs once. A check that fails breaks out to the one return at the end. */
     do
     {
-        if ((channel > TIM_CHANNEL_4) || ((channel % 4U) != 0U) ||
-            ((uint32_t)order > (uint32_t)WS28XX_ORDER_GBR) || (count == 0U) || (count > WS28XX_MAX))
+        if ((mhz < WS28XX_MHZ_MIN) || (channel > TIM_CHANNEL_4) || ((channel % 4U) != 0U) ||
+            (count == 0U) || (count > WS28XX_MAX))
         {
             break;
         }
 
-        /* CubeMX links the DMA of each channel at its place in hdma[], and the
-           period is what it has for the counter. */
+        /* Each time in timer counts, to the nearest, with the clock divided as
+           little as keeps the high of a 1 in a byte: 1 up to 364 MHz. */
+        while (ws28xx_counts(mhz, WS28XX_ONE_NS, divide) > WS28XX_HIGH_MAX)
+        {
+            divide++;
+        }
+        period = ws28xx_counts(mhz, WS28XX_BIT_NS, divide);
+        zero   = ws28xx_counts(mhz, WS28XX_ZERO_NS, divide);
+        one    = ws28xx_counts(mhz, WS28XX_ONE_NS, divide);
+
+        /* CubeMX links the DMA of each channel at its place in hdma[]. Times that
+           come out the same in whole counts could not be told apart. */
         handle->hdma = htim->hdma[TIM_DMA_ID_CC1 + (channel / 4U)];
-        period       = __HAL_TIM_GET_AUTORELOAD(htim) + 1U;
-        if ((handle->hdma == NULL) || (period < WS28XX_PERIOD_MIN) || (period > WS28XX_PERIOD_MAX))
+        if ((handle->hdma == NULL) || (zero == 0U) || (one <= zero) || (one >= period))
         {
             break;
         }
 
-        /* A frame lasts its bits and the reset after them, rounded up to whole ms. */
+        /* The update makes the timer take both at once, and starts its count over. */
+        __HAL_TIM_SET_PRESCALER(htim, divide - 1U);
+        __HAL_TIM_SET_AUTORELOAD(htim, period - 1U);
+        htim->Instance->EGR = TIM_EGR_UG;
+
+        /* A frame lasts its bits and the reset after them, rounded up to whole ms.
+           The bit as the timer makes it, which the whole counts leave up to 4 %
+           off WS28XX_BIT_NS, and a long frame by more than the reset. */
+        bit_ns          = ((period * divide * 1000U) + (uint32_t)mhz - 1U) / (uint32_t)mhz;
         slots           = ((uint32_t)count * WS28XX_BITS) + WS28XX_LEAD + WS28XX_TAIL;
-        handle->gap     = ((slots * 5U / 4U) + WS28XX_RESET_US + 999U) / 1000U;
+        handle->gap     = ((slots * bit_ns / 1000U) + WS28XX_RESET_US + 999U) / 1000U;
         handle->channel = channel;
         handle->count   = count;
-        handle->order   = (uint8_t)order;
         handle->level   = 255U;
-        handle->zero    = (uint8_t)(((period * WS28XX_ZERO_HIGH) + 50U) / 100U);
-        handle->one     = (uint8_t)(((period * WS28XX_ONE_HIGH) + 50U) / 100U);
+        handle->zero    = (uint8_t)zero;
+        handle->one     = (uint8_t)one;
         handle->pixel   = memory;
         handle->pulse   = &memory[(uint32_t)count * 3U];
         (void)memset(memory, 0, WS28XX_SIZE(count));
@@ -272,7 +288,8 @@ ws28xx_err_t ws28xx_brightness(ws28xx_t *handle, uint8_t level)
  * @brief Send the colours to the strip, and return while the DMA sends them.
  *
  * It waits first, but only while the last frame and the reset after it are not
- * over: up to 3 ms for a strip of 30 LEDs, and 1 ms more for each 33 after that.
+ * over. As ws28xx_config.h ships, that is up to 3 ms for a strip of 30 LEDs, and
+ * 1 ms more for each 33 after that.
  * Not from an interrupt, as the wait counts on HAL_GetTick().
  *
  * @param[in,out] handle  Handle from ws28xx_init().
@@ -305,6 +322,20 @@ ws28xx_err_t ws28xx_show(ws28xx_t *handle)
 
 /*****************************************************************************************************/
 /**
+ * @brief A time in timer counts, to the nearest.
+ *
+ * @param[in] mhz     The timer's clock in MHz, up to 65535.
+ * @param[in] ns      The time, up to WS28XX_BIT_NS.
+ * @param[in] divide  The prescaler, plus 1.
+ * @return The counts.
+ */
+static uint32_t ws28xx_counts(uint16_t mhz, uint32_t ns, uint32_t divide)
+{
+    return (((uint32_t)mhz * ns) + (500U * divide)) / (1000U * divide);
+}
+
+/*****************************************************************************************************/
+/**
  * @brief Put a colour in the memory of one LED, in the order the strip takes it.
  *
  * @param[in,out] handle  Handle from ws28xx_init().
@@ -314,7 +345,7 @@ ws28xx_err_t ws28xx_show(ws28xx_t *handle)
 static void ws28xx_put(ws28xx_t *handle, uint16_t index, uint32_t color)
 {
     uint8_t       *pixel = &handle->pixel[(uint32_t)index * 3U];
-    const uint8_t *place = ws28xx_place[handle->order];
+    const uint8_t *place = ws28xx_place[WS28XX_ORDER];
 
     pixel[place[0]] = (uint8_t)(color >> 16);
     pixel[place[1]] = (uint8_t)(color >> 8);

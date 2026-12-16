@@ -13,12 +13,13 @@ One timer channel in PWM and its DMA send the bits, so the CPU is free while the
 ## ✨ What you get
 
 - `ws28xx_set()` and `ws28xx_fill()` for the colours, and `ws28xx_show()` to send them
-- One timing for every chip in the name. The high of a 0 and of a 1 fit all of their datasheets, so there is nothing to set
-- All six colour orders, for each strip of its own
+- One timing for every chip in the name, as it ships: the high of a 0 and of a 1 fit all of their datasheets
+- The timer set up from its clock by `ws28xx_init()`, so CubeMX needs no prescaler or period worked out
+- All six colour orders
 - A brightness for the whole strip, and a gamma curve, so 128 looks half as bright as 255 and fades look even
 - Every frame waits for the last one and the reset after it, so none is lost or cut short
 - Several strips, each with as many LEDs as it has, 1 to 2730
-- No configuration file. There is nothing to set
+- Five settings, in `ws28xx_config.h`: the colour order, the times of a bit in ns, and the reset. An update keeps them
 - Small: 1 KB of flash, and 27 bytes of RAM for each LED, in memory you give it
 - Unit tested on every commit
 
@@ -27,11 +28,11 @@ One timer channel in PWM and its DMA send the bits, so the CPU is free while the
 ## 📁 Layout
 
 ```
-src/    ws28xx.h, ws28xx.c, ws28xx_version.h
+src/    ws28xx.h, ws28xx.c, ws28xx_config.h, ws28xx_version.h
 test/   host unit tests, run on a PC
 ```
 
-Installed into a project, the code keeps its `src/` folder, with the README, changelog and licence files around it. There is no `test/`: the section below about the tests refers to this repository, not to an installed copy.
+Installed into a project, the code keeps its `src/` folder, with your `ws28xx_config.h` beside `ws28xx.h`, and the README, changelog and licence files around it. There is no `test/`: the section below about the tests refers to this repository, not to an installed copy.
 
 `ws28xx_version.h` is for code that needs to know the version: `#if WS28XX_VERSION >= WS28XX_VERSION_OF(4, 0, 0)`, or `WS28XX_VERSION_STRING` to print it.
 
@@ -39,7 +40,7 @@ Installed into a project, the code keeps its `src/` folder, with the README, cha
 
 ## ⚙️ Installing it
 
-[libNIMA](https://github.com/nimaltd/libNIMA) copies the library into your project and adds it to your CMake, STM32CubeIDE, Keil, IAR or Makefile project for you. Your project file is backed up first.
+[libNIMA](https://github.com/nimaltd/libNIMA) copies the library into your project, `ws28xx_config.h` included, and adds it to your CMake, STM32CubeIDE, Keil, IAR or Makefile project for you. Your project file is backed up first.
 
 Get it once per machine from [its releases page](https://github.com/nimaltd/libNIMA/releases/latest): the installer for Windows, macOS or Linux, which puts the `libnima` command on your PATH as well.
 
@@ -61,7 +62,7 @@ Only the files the library needs are copied into your project, and the zip is le
 
 ### Updating, and pinning a version
 
-Run the same command again, and the code is replaced.
+Run the same command again. Every file is replaced, and your settings in `ws28xx_config.h` are kept: whatever is between `USER CODE BEGIN WS28XX_CONFIGURATION` and `USER CODE END WS28XX_CONFIGURATION`. Anything you changed outside those lines is saved to a `.bak` file first.
 
 By default you get the newest code on `main`. To hold a project on one version, add `--ref` with a commit:
 
@@ -71,7 +72,7 @@ libnima nimaltd/ws28xx --ref c8d9dd6
 
 ### Or copy the files in by hand
 
-1. Copy `src/ws28xx.h` and `src/ws28xx_version.h` into your project's `Core/Inc`
+1. Copy `src/ws28xx.h`, `src/ws28xx_config.h` and `src/ws28xx_version.h` into your project's `Core/Inc`
 2. Copy `src/ws28xx.c` into your project's `Core/Src`
 
 ### Or add the whole repository to a CMake build
@@ -102,27 +103,14 @@ A strip on 5 V wants 3.5 V for a high, and an STM32 gives 3.3 V. Most strips tak
 In CubeMX, for one timer:
 
 1. **Clock Source**: Internal Clock. The channel wired to the strip: **PWM Generation CHx**
-2. **Parameter Settings**: Prescaler **0**, Counter Mode Up, **Counter Period** from the table below, PWM mode 1, Pulse 0
+2. **Parameter Settings**: Counter Mode Up, PWM mode 1, Pulse 0. The Prescaler and the Counter Period can stay as they are: `ws28xx_init()` sets them
 3. **DMA Settings**: **Add** the request of that channel, `TIMx_CHy`. Direction **Memory To Peripheral**, Mode **Normal**, **Increment Address** for the memory only, Data Width **Byte** for the memory and **Word** for the peripheral
 4. On an F2, F4, F7 or H7, tick **Use Fifo** there as well. Their DMA cannot turn bytes into words without it
 5. **NVIC**: the DMA interrupt is on, CubeMX does it by itself. Leave it on: a frame ends there
 
-The Counter Period is the timer clock in MHz, times 1.25, less 1. That makes a bit 1.25 us long, which is what every one of these chips takes. The timer clock is in CubeMX's Clock Configuration, as "APB1 Timer clocks" or "APB2 Timer clocks", whichever bus your timer is on. The datasheet says which.
+Then `ws28xx_init()` wants the timer's clock in MHz. It is in CubeMX's Clock Configuration, as "APB1 Timer clocks" or "APB2 Timer clocks", whichever bus your timer is on: the datasheet's block diagram says which. On most families TIM1, TIM8 and TIM15 to TIM17 are on APB2, and TIM2 to TIM7 on APB1. A family with one APB, such as the F0, G0 or C0, has one number for every timer.
 
-| Timer clock | Counter Period | Timer clock | Counter Period |
-|---|---|---|---|
-| 8 MHz | 9 | 100 MHz | 124 |
-| 16 MHz | 19 | 120 MHz | 149 |
-| 24 MHz | 29 | 144 MHz | 179 |
-| 32 MHz | 39 | 160 MHz | 199 |
-| 48 MHz | 59 | 168 MHz | 209 |
-| 64 MHz | 79 | 170 MHz | 212 |
-| 72 MHz | 89 | 180 MHz | 224 |
-| 80 MHz | 99 | 216 MHz | 269 |
-| 84 MHz | 104 | 240 MHz | 299 |
-| 96 MHz | 119 | 250 MHz | 312 |
-
-From 8 MHz to 364 MHz all is well. Over that, set the Prescaler to 1 and count with half the clock.
+For TIM3 on an F401 at 84 MHz, APB1 Timer clocks is 84, and `ws28xx_init(&strip, &htim3, 84, TIM_CHANNEL_1, memory, 60)` sets the Prescaler to 0 and the Counter Period to 104: 105 counts of 11.9 ns make a bit of 1.25 us. A 0 is high for 25 counts, 298 ns, and a 1 for 59, 702 ns. Any clock from 8 MHz up will do. Over 364 MHz it divides the clock by the prescaler as well.
 
 The peripheral is **Word** so that a 32 bit timer, such as TIM2 or TIM5, gets the right value: a half word is written into both halves of a 32 bit register. A 16 bit timer takes a half word as well.
 
@@ -144,7 +132,7 @@ int main(void)
 {
     /* ... HAL init, MX_DMA_Init(), MX_TIM3_Init() ... */
 
-    ws28xx_init(&strip, &htim3, TIM_CHANNEL_1, WS28XX_ORDER_GRB, strip_memory, LEDS);
+    ws28xx_init(&strip, &htim3, 84, TIM_CHANNEL_1, strip_memory, LEDS);  /* TIM3 at 84 MHz */
 
     while (1)
     {
@@ -175,7 +163,7 @@ ws28xx_set(&strip, 2, WS28XX_RGB565(0xF81F));       /* magenta, as a small displ
 
 LED 0 is the one nearest the MCU. The strip shows the colours with the next `ws28xx_show()`, and they can change at any time, also while a frame goes out: that one keeps what it had.
 
-The order is the one the strip takes red, green and blue in:
+`WS28XX_ORDER` in `ws28xx_config.h` is the order the strips take red, green and blue in. It is the same for every strip of the project:
 
 | Order | For |
 |---|---|
@@ -193,13 +181,27 @@ ws28xx_brightness(&strip, 64);
 
 Brightness and colours go through a gamma curve, the way a screen shows them. An LED gives light in step with its value, but the eye sees much more change at the low end, so 128 is sent as 55, which looks half as bright as 255. A dim colour is never sent as 0: anything that is not 0 lights the LED at least a little.
 
+### Settings
+
+`ws28xx_config.h` has them, between its USER CODE markers:
+
+| Setting | As it ships | What it is |
+|---|---|---|
+| `WS28XX_ORDER` | `WS28XX_ORDER_GRB` | The colour order, see above |
+| `WS28XX_BIT_NS` | 1250 | A bit, in ns |
+| `WS28XX_ZERO_NS` | 300 | How long the line is high for a 0 |
+| `WS28XX_ONE_NS` | 700 | How long the line is high for a 1 |
+| `WS28XX_RESET_US` | 280 | The low after a frame that makes the LEDs show it, in us |
+
+The times as they ship suit every chip in the name: the high of a 0 is 250 to 380 ns in all of their datasheets, and the high of a 1 650 to 750 ns. A WS2811 wired for its slow speed takes 2500, 500 and 1200. Each time comes out to the nearest timer count, which is 125 ns or less, so within 63 ns. `ws28xx_init()` refuses a clock too slow to keep the three apart.
+
 ### How long it takes
 
-A frame takes 30 us for each LED, 1.8 ms for 60 and 9 ms for 300. `ws28xx_show()` returns once the DMA has it, and the CPU is free while it goes out.
+With the settings as they ship, a frame takes 30 us for each LED, 1.8 ms for 60 and 9 ms for 300. `ws28xx_show()` returns once the DMA has it, and the CPU is free while it goes out.
 
 `ws28xx_show()` waits first, but only while the last frame and the reset after it are not over: up to 3 ms for a strip of 30 LEDs, and 1 ms more for each 33 after that. A loop that calls it as fast as it can sends 250 frames a second to 60 LEDs, much more than the eye can tell.
 
-The reset is the low that makes the LEDs show what they got: at least 280 us, which is what the WS2812B of today, the WS2813 and the WS2815 want.
+The reset is the low that makes the LEDs show what they got: at least `WS28XX_RESET_US`, 280 us as it ships, which is what the WS2812B of today, the WS2813 and the WS2815 want. The first WS2812 and the WS2811 take 50, and a short strip then shows more frames a second.
 
 ### With an RTOS
 
@@ -207,7 +209,7 @@ Nothing in ws28xx waits on an RTOS, so it works with any, or none. A strip is fo
 
 ### Several strips
 
-Each has a `ws28xx_t`, its memory, and **a timer of its own**. Two strips on two channels of one timer do not work: a frame for one stops the counter for a moment, and the other's frame with it.
+Each has a `ws28xx_t`, its memory, and **a timer of its own**, and all take the same colour order and times. Two strips on two channels of one timer do not work: a frame for one stops the counter for a moment, and the other's frame with it.
 
 ### Memory
 
@@ -219,7 +221,7 @@ Each has a `ws28xx_t`, its memory, and **a timer of its own**. Two strips on two
 
 | Function | What it does |
 |---|---|
-| `ws28xx_err_t ws28xx_init(ws28xx_t *handle, TIM_HandleTypeDef *htim, uint32_t channel, ws28xx_order_t order, uint8_t *memory, uint16_t count)` | Set up a strip and switch every LED off. Call it once for each |
+| `ws28xx_err_t ws28xx_init(ws28xx_t *handle, TIM_HandleTypeDef *htim, uint16_t mhz, uint32_t channel, uint8_t *memory, uint16_t count)` | Set up a strip, with the timer's clock in MHz, and switch every LED off. Call it once for each |
 | `ws28xx_err_t ws28xx_set(ws28xx_t *handle, uint16_t index, uint32_t color)` | Give one LED a colour |
 | `ws28xx_err_t ws28xx_fill(ws28xx_t *handle, uint32_t color)` | Give every LED the same colour. 0 for all off |
 | `ws28xx_err_t ws28xx_brightness(ws28xx_t *handle, uint8_t level)` | 0 for off to 255 |
@@ -235,7 +237,7 @@ Each has a `ws28xx_t`, its memory, and **a timer of its own**. Two strips on two
 | Error | Means |
 |---|---|
 | `WS28XX_ERR_NONE` | Done |
-| `WS28XX_ERR_INVALID` | A handle that is not set up, an LED the strip has not, or from `ws28xx_init()`: a channel that is not 1 to 4, a Counter Period out of range, a channel with no DMA, or 0 or more than 2730 LEDs |
+| `WS28XX_ERR_INVALID` | A handle that is not set up, an LED the strip has not, or from `ws28xx_init()`: a channel that is not 1 to 4, a clock under 8 MHz or too slow for the times in `ws28xx_config.h`, a channel with no DMA, or 0 or more than 2730 LEDs |
 | `WS28XX_ERR_HAL` | `HAL_TIM_PWM_Start_DMA()` refused, as when your code started the channel as well |
 | `WS28XX_ERR_DMA` | The last frame never ended: the DMA interrupt is off, or the DMA is circular |
 
@@ -245,7 +247,7 @@ A `NULL` pointer is a bug in the calling code, so it is not returned as an error
 
 ## 🧪 Running the tests
 
-The tests run on your PC, not on hardware. They have a timer and a DMA of their own, which keep the time each frame takes and look at every bit that goes out: every order, the gamma and the brightness, timer clocks from 8 to 364 MHz, a frame started at any point of a ms, a DMA that never ends, and a frame that must not start before the last one and its reset are over. You need cmake and any C compiler, nothing else: [Unity](https://github.com/ThrowTheSwitch/Unity) is vendored into `test/unity/`, so there is nothing to install.
+The tests run on your PC, not on hardware. They have a timer and a DMA of their own, which keep the time each frame takes and look at every bit that goes out: every order, the gamma and the brightness, the timer set for every clock from 0 to 1000 MHz against a model of its own, a frame started at any point of a ms, a DMA that never ends, and a frame that must not start before the last one and its reset are over. The suite is built once for each order and for other times, a slow WS2811 among them. You need cmake and any C compiler, nothing else: [Unity](https://github.com/ThrowTheSwitch/Unity) is vendored into `test/unity/`, so there is nothing to install.
 
 One command does everything:
 
@@ -272,22 +274,22 @@ Version 3 is kept as the release [v3.0.1](https://github.com/nimaltd/ws28xx/rele
 | Was | Is now |
 |---|---|
 | `WS28XX_HandleTypeDef` | `ws28xx_t`, and `uint8_t memory[WS28XX_SIZE(count)]` beside it |
-| `WS28XX_Init(&h, &htim3, 72, TIM_CHANNEL_1, 60)` | `ws28xx_init(&h, &htim3, TIM_CHANNEL_1, WS28XX_ORDER_GRB, memory, 60)`, and the Counter Period set in CubeMX |
+| `WS28XX_Init(&h, &htim3, 72, TIM_CHANNEL_1, 60)` | `ws28xx_init(&h, &htim3, 72, TIM_CHANNEL_1, memory, 60)`, the same clock as before |
 | `WS28XX_SetPixel_RGB(&h, i, r, g, b)` | `ws28xx_set(&h, i, WS28XX_RGB(r, g, b))` |
 | `WS28XX_SetPixel_RGB_888(&h, i, color)` | `ws28xx_set(&h, i, color)` |
 | `WS28XX_SetPixel_RGB_565(&h, i, color)` | `ws28xx_set(&h, i, WS28XX_RGB565(color))` |
 | `WS28XX_SetPixel_RGBW_888()` and `_RGBW_565()` | `ws28xx_set()`, and `ws28xx_brightness()` for the whole strip |
 | `WS28XX_Update(&h)` | `ws28xx_show(&h)` |
 | `COLOR_RGB888_ORANGE` and the others | The number itself, `0xFFA500` |
-| `NimaLTD.I-CUBE-WS28XX_conf.h` | Gone, with the CubeMX pack. Install with libNIMA |
+| `NimaLTD.I-CUBE-WS28XX_conf.h` | `ws28xx_config.h`. The CubeMX pack is gone: install with libNIMA |
 | `WS28XX_PIXEL_MAX` | The `count` given to `ws28xx_init()` |
-| `WS28XX_PULSE_LENGTH_NS`, `_0_NS`, `_1_NS` | The Counter Period in CubeMX. The highs fit every chip |
-| `WS28XX_ORDER` | The `order` given to `ws28xx_init()` |
+| `WS28XX_PULSE_LENGTH_NS`, `_0_NS`, `_1_NS` | `WS28XX_BIT_NS`, `WS28XX_ZERO_NS` and `WS28XX_ONE_NS`, now 300 and 700 for every chip |
+| `WS28XX_ORDER` | `WS28XX_ORDER` in `ws28xx_config.h`, as before |
 | `WS28XX_GAMMA` | Always on, as it was by default |
 | `WS28XX_RTOS` | Gone. Nothing waits on an RTOS |
 | A `bool` from every function | A `ws28xx_err_t`, where 0 means done |
 
-In CubeMX, set the Counter Period from the table above: version 3 set it itself, from the clock it was given. The DMA's data widths can stay as they were, byte and half word, on a 16 bit timer.
+In CubeMX, the timer and the DMA can stay as they were. The DMA's data widths, byte and half word, do on a 16 bit timer.
 
 The [changelog](CHANGELOG.md) lists what is fixed.
 
@@ -295,7 +297,7 @@ The [changelog](CHANGELOG.md) lists what is fixed.
 
 ## 🛠️ Troubleshooting
 
-**`WS28XX_ERR_INVALID` from `ws28xx_init()`.** Most likely the channel has no DMA, so look at DMA Settings in CubeMX. Then at the Counter Period.
+**`WS28XX_ERR_INVALID` from `ws28xx_init()`.** Most likely the channel has no DMA, so look at DMA Settings in CubeMX. Then at the clock: the timer's own, in MHz, not the CPU's.
 
 **`WS28XX_ERR_DMA`.** The DMA interrupt is off in NVIC, or the DMA's Mode is Circular. It has to be Normal.
 
@@ -303,7 +305,7 @@ The [changelog](CHANGELOG.md) lists what is fixed.
 
 **No error, and nothing lights up, or every LED is white.** Look at the DMA's data widths, byte for the memory and word for the peripheral, and on an F2, F4, F7 or H7 at Use Fifo. Older CubeMX versions call `MX_DMA_Init()` after the timer's init, which leaves the DMA dead: move it up, before `MX_TIMx_Init()`.
 
-**Red and green are the wrong way round.** The order: `WS28XX_ORDER_RGB` in place of `WS28XX_ORDER_GRB`, or the other way.
+**Red and green are the wrong way round.** `WS28XX_ORDER` in `ws28xx_config.h`: `WS28XX_ORDER_RGB` in place of `WS28XX_ORDER_GRB`, or the other way.
 
 **The first LED flickers, or shows nonsense.** Ground shared with the MCU, the 330 ohm resistor near the strip, and a level shifter for a strip that wants 3.5 V.
 

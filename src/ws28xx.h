@@ -27,6 +27,7 @@
 #include <stdint.h>
 
 #include "main.h"
+#include "ws28xx_config.h"
 #include "ws28xx_version.h"
 
 #ifdef __cplusplus
@@ -56,6 +57,48 @@ extern "C"
     ((((uint32_t)(color) & 0xF800U) << 8) | (((uint32_t)(color) & 0x07E0U) << 5) |                    \
      (((uint32_t)(color) & 0x001FU) << 3))
 
+/* The orders WS28XX_ORDER in ws28xx_config.h can take: the colours as they go out. */
+#define WS28XX_ORDER_GRB        0U  /**< WS2812, WS2812B, WS2813, WS2815 and SK6812. */
+#define WS28XX_ORDER_RGB        1U  /**< Most WS2811.                                */
+#define WS28XX_ORDER_BRG        2U
+#define WS28XX_ORDER_BGR        3U
+#define WS28XX_ORDER_RBG        4U
+#define WS28XX_ORDER_GBR        5U
+
+/*
+ * ****************************************************************************************************
+ * Configuration checks
+ * ****************************************************************************************************
+*/
+
+/* Checked here and never in ws28xx_config.h. The part of that file between its
+   USER CODE markers is the user's and survives every update, so a check in it
+   could be edited away, and one added later would never reach it. */
+#ifndef WS28XX_ORDER
+#error "WS28XX_ORDER is not defined. Add it to ws28xx_config.h"
+#elif WS28XX_ORDER > WS28XX_ORDER_GBR
+#error "WS28XX_ORDER must be one of the WS28XX_ORDER_ values"
+#endif
+
+/* Up to 10 us, so a whole frame in ns still fits in 32 bits. */
+#ifndef WS28XX_BIT_NS
+#error "WS28XX_BIT_NS is not defined. Add it to ws28xx_config.h"
+#elif (WS28XX_BIT_NS < 500U) || (WS28XX_BIT_NS > 10000U)
+#error "WS28XX_BIT_NS must be 500 to 10000"
+#endif
+
+#if !defined(WS28XX_ZERO_NS) || !defined(WS28XX_ONE_NS)
+#error "WS28XX_ZERO_NS or WS28XX_ONE_NS is not defined. Add them to ws28xx_config.h"
+#elif (WS28XX_ZERO_NS == 0U) || (WS28XX_ZERO_NS >= WS28XX_ONE_NS) || (WS28XX_ONE_NS >= WS28XX_BIT_NS)
+#error "WS28XX_ZERO_NS must be above 0 and below WS28XX_ONE_NS, and that below WS28XX_BIT_NS"
+#endif
+
+#ifndef WS28XX_RESET_US
+#error "WS28XX_RESET_US is not defined. Add it to ws28xx_config.h"
+#elif (WS28XX_RESET_US < 1U) || (WS28XX_RESET_US > 10000U)
+#error "WS28XX_RESET_US must be 1 to 10000"
+#endif
+
 /*
  * ****************************************************************************************************
  * Types
@@ -69,26 +112,11 @@ extern "C"
 typedef enum
 {
     WS28XX_ERR_NONE    = 0, /**< Done.                                                          */
-    WS28XX_ERR_INVALID = 1, /**< No ws28xx_init(), a value out of range, or a timer set up wrong. */
+    WS28XX_ERR_INVALID = 1, /**< No ws28xx_init(), a value out of range, or a channel with no DMA. */
     WS28XX_ERR_HAL     = 2, /**< HAL_TIM_PWM_Start_DMA() refused.                               */
     WS28XX_ERR_DMA     = 3, /**< The last frame never ended: no DMA interrupt, or circular DMA. */
 
 } ws28xx_err_t;
-
-/*****************************************************************************************************/
-/**
- * @brief The order a strip takes red, green and blue in.
- */
-typedef enum
-{
-    WS28XX_ORDER_GRB = 0, /**< WS2812, WS2812B, WS2813, WS2815 and SK6812. */
-    WS28XX_ORDER_RGB = 1, /**< Most WS2811.                                */
-    WS28XX_ORDER_BRG = 2,
-    WS28XX_ORDER_BGR = 3,
-    WS28XX_ORDER_RBG = 4,
-    WS28XX_ORDER_GBR = 5,
-
-} ws28xx_order_t;
 
 /*****************************************************************************************************/
 /**
@@ -106,7 +134,6 @@ typedef struct
     uint16_t          count;    /**< LEDs.                                                    */
     uint8_t           zero;     /**< The high time of a 0, in timer counts.                   */
     uint8_t           one;      /**< The high time of a 1.                                    */
-    uint8_t           order;    /**< A ws28xx_order_t.                                        */
     uint8_t           level;    /**< The brightness, 0 to 255.                                */
 
 } ws28xx_t;
@@ -120,10 +147,11 @@ typedef struct
 /*****************************************************************************************************/
 /**
  * @brief Set up a strip and switch every LED off, at full brightness. Takes a few ms.
- * @note  memory is WS28XX_SIZE(count) bytes of your own, kept for as long as the strip is used.
+ * @note  mhz is the timer's clock, as CubeMX's Clock Configuration shows it. memory is
+ *        WS28XX_SIZE(count) bytes of your own, kept for as long as the strip is used.
  */
-ws28xx_err_t ws28xx_init(ws28xx_t *handle, TIM_HandleTypeDef *htim, uint32_t channel,
-                         ws28xx_order_t order, uint8_t *memory, uint16_t count);
+ws28xx_err_t ws28xx_init(ws28xx_t *handle, TIM_HandleTypeDef *htim, uint16_t mhz, uint32_t channel,
+                         uint8_t *memory, uint16_t count);
 
 /*****************************************************************************************************/
 /**

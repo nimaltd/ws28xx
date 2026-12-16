@@ -12,11 +12,14 @@
  *              See LICENSE.md in the project root for the full license text.
  *
  * @note        Time is kept in ns, and every HAL_GetTick() takes a little of it.
- *              A frame takes a bit of 1.25 us for each compare value, and one
+ *              A frame takes a bit for each compare value, as long as the timer's
+ *              prescaler and period make it at the clock the test gave, and one
  *              more for the timer to come round, and its DMA is busy until then.
  *              tearDown() fails a test where a frame started over one still
- *              going, with the counter running, or less than 280 us after the
- *              last high of the one before.
+ *              going, with the counter running or the timer not loaded, or less
+ *              than WS28XX_RESET_US after the last high of the one before.
+ *              The suite is built once for each setting it tries, see
+ *              CMakeLists.txt.
  */
 
 /*
@@ -39,9 +42,13 @@
 */
 
 #define COUNT               8U
-#define BIT_NS              1250U
-#define RESET_NS            280000U
+#define CLOCK_MHZ           48U
+#define RESET_NS            ((uint64_t)WS28XX_RESET_US * 1000U)
 #define MS                  1000000ULL
+
+/* The times ws28xx_config.h ships, which every chip's datasheet takes. */
+#define SHIPPED_TIMES       ((WS28XX_BIT_NS == 1250U) && (WS28XX_ZERO_NS == 300U) && \
+                             (WS28XX_ONE_NS == 700U) && (WS28XX_RESET_US == 280U))
 
 /* Bytes after the memory a strip may use, which it must leave as they are. */
 #define GUARD               16U
@@ -78,6 +85,20 @@ typedef struct
 
 } frame_t;
 
+/*****************************************************************************************************/
+/**
+ * @brief What the timer should be set to for a clock, worked out apart from the library.
+ */
+typedef struct
+{
+    bool     ok;               /**< The clock does for a bit.                 */
+    uint32_t divide;           /**< The prescaler, plus 1.                    */
+    uint32_t period;           /**< Counts in a bit.                          */
+    uint32_t zero;             /**< Counts of the high of a 0.                */
+    uint32_t one;              /**< Counts of the high of a 1.                */
+
+} timing_t;
+
 /*
  * ****************************************************************************************************
  * Variables
@@ -99,6 +120,7 @@ static struct
 } board;
 
 /* The model. */
+static uint16_t          clock_mhz;
 static uint64_t          now;
 static uint64_t          step;
 static uint32_t          tick_calls;
@@ -110,6 +132,7 @@ static frame_t           last;
 static uint8_t           last_copy[65535];
 static uint32_t          overlaps;
 static uint32_t          counter_running;
+static uint32_t          not_loaded;
 static uint64_t          shortest_reset;
 static DMA_HandleTypeDef *asked;
 
@@ -150,8 +173,17 @@ HAL_DMA_StateTypeDef HAL_DMA_GetState(DMA_HandleTypeDef *hdma)
 }
 
 /*****************************************************************************************************/
-HAL_StatusTypeDef HAL_TIM_PWM_Start_DMA(TIM_HandleTypeDef *htim_, uint32_t Channel, const uint32_t *pData,
-                                        uint16_t Length)
+/**
+ * @brief The time n bits take, in ns, at the clock and with the timer as it is set.
+ */
+static uint64_t bits_ns(uint64_t n)
+{
+    return (n * ((uint64_t)tim.ARR + 1U) * ((uint64_t)tim.PSC + 1U) * 1000U) / clock_mhz;
+}
+
+/*****************************************************************************************************/
+HAL_StatusTypeDef HAL_TIM_PWM_Start_DMA(TIM_HandleTypeDef *htim_, uint32_t Channel,
+                                        const uint32_t *pData, uint16_t Length)
 {
     const uint8_t *data   = (const uint8_t *)pData;
     frame_t       f       = { 0 };
@@ -173,6 +205,12 @@ HAL_StatusTypeDef HAL_TIM_PWM_Start_DMA(TIM_HandleTypeDef *htim_, uint32_t Chann
             counter_running++;
         }
 
+        /* Without the update, the timer would still count with what it had. */
+        if (((tim.EGR & TIM_EGR_UG) == 0U) || (board.timer.Init.Period != tim.ARR))
+        {
+            not_loaded++;
+        }
+
         for (uint32_t i = 0U; i < Length; i++)
         {
             if (data[i] != 0U)
@@ -184,17 +222,19 @@ HAL_StatusTypeDef HAL_TIM_PWM_Start_DMA(TIM_HandleTypeDef *htim_, uint32_t Chann
 
         /* The timer may be anywhere in its period, so a bit more for that. */
         f.at       = now;
-        f.dma_end  = now + ((uint64_t)Length + 1U) * BIT_NS;
-        f.high_end = (after == 0U) ? now : now + ((uint64_t)after + 1U) * BIT_NS;
+        f.dma_end  = now + bits_ns((uint64_t)Length + 1U);
+        f.high_end = (after == 0U) ? now : now + bits_ns((uint64_t)after + 1U);
         f.data     = data;
         f.channel  = Channel;
         f.length   = Length;
         f.all_zero = (after == 0U);
 
         /* The line is low from the last high of the one before to the first of this one. */
-        if ((frames > 0U) && (after != 0U) && ((now + (uint64_t)first * BIT_NS) - last.high_end < shortest_reset))
+        if ((frames > 0U) && (after != 0U))
         {
-            shortest_reset = (now + (uint64_t)first * BIT_NS) - last.high_end;
+            uint64_t low = (now + bits_ns(first)) - last.high_end;
+
+            shortest_reset = (low < shortest_reset) ? low : shortest_reset;
         }
 
         if (frames < FRAMES)
@@ -235,12 +275,45 @@ void assert_failed(uint8_t *file, uint32_t line)
 
 /*****************************************************************************************************/
 /**
- * @brief Set up the strip on channel 1 of a timer at 48 MHz, GRB, as the README has it.
+ * @brief Set up the strip on channel 1 of the timer, at the clock of the test.
  */
 static ws28xx_err_t init(uint16_t count)
 {
     memset(&memory[WS28XX_SIZE(count)], GUARD_BYTE, GUARD);
-    return ws28xx_init(&strip, &board.timer, TIM_CHANNEL_1, WS28XX_ORDER_GRB, memory, count);
+    return ws28xx_init(&strip, &board.timer, clock_mhz, TIM_CHANNEL_1, memory, count);
+}
+
+/*****************************************************************************************************/
+/**
+ * @brief A count, to the nearest, with a half going up.
+ */
+static uint32_t nearest(double counts)
+{
+    return (uint32_t)(counts + 0.5);
+}
+
+/*****************************************************************************************************/
+/**
+ * @brief The timer for a clock, by the README: each time to the nearest count, the
+ *        prescaler as small as keeps the high of a 1 in a byte, and a clock of 8 MHz
+ *        or more, with the three times apart.
+ */
+static timing_t timing_for(uint32_t mhz)
+{
+    timing_t t = { 0 };
+
+    t.divide = 1U;
+    while (nearest(mhz * (double)WS28XX_ONE_NS / 1000.0 / t.divide) > 255U)
+    {
+        t.divide++;
+    }
+
+    t.period = nearest(mhz * (double)WS28XX_BIT_NS / 1000.0 / t.divide);
+    t.zero   = nearest(mhz * (double)WS28XX_ZERO_NS / 1000.0 / t.divide);
+    t.one    = nearest(mhz * (double)WS28XX_ONE_NS / 1000.0 / t.divide);
+    t.ok     = ((mhz >= 8U) && (t.zero > 0U) && (t.one > t.zero) && (t.one < t.period));
+
+    return t;
 }
 
 /*****************************************************************************************************/
@@ -268,13 +341,22 @@ static uint8_t byte_sent(uint16_t led, uint8_t which)
 
 /*****************************************************************************************************/
 /**
- * @brief Check the three bytes of an LED in the last frame, in the order they went out.
+ * @brief Check an LED in the last frame: red, green and blue, in the order of this build.
  */
-static void check_led(uint16_t led, uint8_t first, uint8_t second, uint8_t third)
+static void check_led(uint16_t led, uint8_t red, uint8_t green, uint8_t blue)
 {
-    TEST_ASSERT_EQUAL_HEX8(first, byte_sent(led, 0U));
-    TEST_ASSERT_EQUAL_HEX8(second, byte_sent(led, 1U));
-    TEST_ASSERT_EQUAL_HEX8(third, byte_sent(led, 2U));
+    static const char *const order[] = {
+        [WS28XX_ORDER_GRB] = "GRB", [WS28XX_ORDER_RGB] = "RGB", [WS28XX_ORDER_BRG] = "BRG",
+        [WS28XX_ORDER_BGR] = "BGR", [WS28XX_ORDER_RBG] = "RBG", [WS28XX_ORDER_GBR] = "GBR",
+    };
+
+    for (uint8_t i = 0U; i < 3U; i++)
+    {
+        char    colour = order[WS28XX_ORDER][i];
+        uint8_t expect = (colour == 'R') ? red : ((colour == 'G') ? green : blue);
+
+        TEST_ASSERT_EQUAL_HEX8(expect, byte_sent(led, i));
+    }
 }
 
 /*****************************************************************************************************/
@@ -297,7 +379,8 @@ static void check_guard(uint16_t count)
 {
     for (uint32_t i = 0U; i < GUARD; i++)
     {
-        TEST_ASSERT_EQUAL_HEX8_MESSAGE(GUARD_BYTE, memory[WS28XX_SIZE(count) + i], "wrote past its memory");
+        TEST_ASSERT_EQUAL_HEX8_MESSAGE(GUARD_BYTE, memory[WS28XX_SIZE(count) + i],
+                                       "wrote past its memory");
     }
 }
 
@@ -316,8 +399,11 @@ void setUp(void)
     memset(frame, 0, sizeof(frame));
     memset(&last, 0, sizeof(last));
 
-    tim.ARR = 59U;
-    board.timer.Instance = &tim;
+    /* What CubeMX left in the timer, which the library sets anew. */
+    tim.PSC                  = 3U;
+    tim.ARR                  = 999U;
+    board.timer.Init.Period  = 999U;
+    board.timer.Instance     = &tim;
     for (uint32_t i = 0U; i < 7U; i++)
     {
         board.timer.hdma[i] = &dma[0];
@@ -331,6 +417,7 @@ void setUp(void)
         board.timer.hdma[TIM_DMA_ID_CC1 + i] = &dma[i];
     }
 
+    clock_mhz       = CLOCK_MHZ;
     now             = 1000U * MS;
     step            = 1000U;
     tick_calls      = 0U;
@@ -339,6 +426,7 @@ void setUp(void)
     frames          = 0U;
     overlaps        = 0U;
     counter_running = 0U;
+    not_loaded      = 0U;
     shortest_reset  = UINT64_MAX;
     asked           = NULL;
     assert_expected = false;
@@ -349,7 +437,8 @@ void tearDown(void)
 {
     TEST_ASSERT_EQUAL_UINT32_MESSAGE(0U, overlaps, "a frame started over one still going");
     TEST_ASSERT_EQUAL_UINT32_MESSAGE(0U, counter_running, "a frame started with the counter running");
-    TEST_ASSERT_TRUE_MESSAGE(shortest_reset >= RESET_NS, "less than 280 us of low between two frames");
+    TEST_ASSERT_EQUAL_UINT32_MESSAGE(0U, not_loaded, "a frame started before the timer was set");
+    TEST_ASSERT_TRUE_MESSAGE(shortest_reset >= RESET_NS, "less than the reset between two frames");
 }
 
 /*
@@ -380,21 +469,47 @@ static void test_init_holds_the_line_low_then_switches_every_led_off(void)
 }
 
 /*****************************************************************************************************/
-static void test_the_high_times_fit_every_chip(void)
+static void test_the_timer_for_every_clock(void)
 {
-    /* Any timer clock, with the counter period the README gives for it. */
-    for (uint32_t mhz = 8U; mhz <= 364U; mhz++)
+    /* Every clock from none to 1 GHz, and the most the argument holds. */
+    for (uint32_t mhz = 0U; mhz <= 1001U; mhz++)
     {
-        setUp();
-        tim.ARR = ((mhz * 125U) + 50U) / 100U - 1U;
-        TEST_ASSERT_EQUAL_MESSAGE(WS28XX_ERR_NONE, init(1U), "a clock in range refused");
+        uint16_t given = (mhz == 1001U) ? 65535U : (uint16_t)mhz;
+        timing_t t     = timing_for(given);
 
-        /* 0.25 to 0.38 us for a 0, and 0.65 to 0.75 us for a 1. */
-        TEST_ASSERT_TRUE_MESSAGE((strip.zero * 1000U >= 250U * mhz) && (strip.zero * 1000U <= 380U * mhz),
-                                 "the high of a 0 is out of every chip's range");
-        TEST_ASSERT_TRUE_MESSAGE((strip.one * 1000U >= 650U * mhz) && (strip.one * 1000U <= 750U * mhz),
-                                 "the high of a 1 is out of every chip's range");
-        TEST_ASSERT_TRUE(strip.one < tim.ARR + 1U);
+        setUp();
+        clock_mhz = given;
+        TEST_ASSERT_EQUAL_MESSAGE(t.ok ? WS28XX_ERR_NONE : WS28XX_ERR_INVALID, init(1U),
+                                  "a clock taken or refused against the README");
+        if (!t.ok)
+        {
+            TEST_ASSERT_EQUAL_UINT32(0U, frames);
+            TEST_ASSERT_EQUAL_UINT32(999U, tim.ARR);
+            continue;
+        }
+
+        TEST_ASSERT_EQUAL_UINT32(t.divide - 1U, tim.PSC);
+        TEST_ASSERT_EQUAL_UINT32(t.period - 1U, tim.ARR);
+        TEST_ASSERT_EQUAL_UINT32(t.period - 1U, board.timer.Init.Period);
+        TEST_ASSERT_EQUAL_UINT8(t.zero, strip.zero);
+        TEST_ASSERT_EQUAL_UINT8(t.one, strip.one);
+
+#if SHIPPED_TIMES
+        /* Every chip's datasheet: 0.25 to 0.38 us for a 0, 0.65 to 0.75 us for a 1,
+           and a bit within half a count of 125 ns of 1.25 us. No prescaler up to
+           364 MHz. */
+        {
+            uint32_t ps = t.divide * 1000000U / given;
+
+            TEST_ASSERT_TRUE_MESSAGE((t.zero * ps >= 250000U) && (t.zero * ps <= 380000U),
+                                     "the high of a 0 is out of every chip's range");
+            TEST_ASSERT_TRUE_MESSAGE((t.one * ps >= 650000U) && (t.one * ps <= 750000U),
+                                     "the high of a 1 is out of every chip's range");
+            TEST_ASSERT_TRUE((t.period * ps >= 1187500U) && (t.period * ps <= 1312500U));
+            TEST_ASSERT_TRUE((given > 364U) || (t.divide == 1U));
+            TEST_ASSERT_TRUE(given >= 8U);
+        }
+#endif
 
         /* And they are what goes out. */
         TEST_ASSERT_EQUAL(WS28XX_ERR_NONE, ws28xx_fill(&strip, 0xFFFFFFU));
@@ -408,21 +523,6 @@ static void test_the_high_times_fit_every_chip(void)
 }
 
 /*****************************************************************************************************/
-static void test_a_timer_period_out_of_range_is_refused(void)
-{
-    const uint32_t arr[] = { 8U, 9U, 455U, 456U, 0xFFFFFFFFU };
-    const bool     ok[]  = { false, true, true, false, false };
-
-    for (uint32_t i = 0U; i < sizeof(arr) / sizeof(arr[0]); i++)
-    {
-        setUp();
-        tim.ARR = arr[i];
-        TEST_ASSERT_EQUAL(ok[i] ? WS28XX_ERR_NONE : WS28XX_ERR_INVALID, init(COUNT));
-        TEST_ASSERT_EQUAL_UINT32(ok[i] ? 2U : 0U, frames);
-    }
-}
-
-/*****************************************************************************************************/
 static void test_bad_arguments_are_refused(void)
 {
     const uint32_t channel[] = { 1U, 2U, 3U, 5U, 0x10U, TIM_CHANNEL_ALL };
@@ -430,15 +530,18 @@ static void test_bad_arguments_are_refused(void)
     for (uint32_t i = 0U; i < sizeof(channel) / sizeof(channel[0]); i++)
     {
         TEST_ASSERT_EQUAL(WS28XX_ERR_INVALID,
-                          ws28xx_init(&strip, &board.timer, channel[i], WS28XX_ORDER_GRB, memory, COUNT));
+                          ws28xx_init(&strip, &board.timer, CLOCK_MHZ, channel[i], memory, COUNT));
     }
 
     TEST_ASSERT_EQUAL(WS28XX_ERR_INVALID,
-                      ws28xx_init(&strip, &board.timer, TIM_CHANNEL_1, (ws28xx_order_t)6, memory, COUNT));
-    TEST_ASSERT_EQUAL(WS28XX_ERR_INVALID, ws28xx_init(&strip, &board.timer, TIM_CHANNEL_1, WS28XX_ORDER_GRB, memory, 0U));
-    TEST_ASSERT_EQUAL(WS28XX_ERR_INVALID,
-                      ws28xx_init(&strip, &board.timer, TIM_CHANNEL_1, WS28XX_ORDER_GRB, memory, WS28XX_MAX + 1U));
+                      ws28xx_init(&strip, &board.timer, CLOCK_MHZ, TIM_CHANNEL_1, memory, 0U));
+    TEST_ASSERT_EQUAL(WS28XX_ERR_INVALID, ws28xx_init(&strip, &board.timer, CLOCK_MHZ, TIM_CHANNEL_1,
+                                                      memory, WS28XX_MAX + 1U));
     TEST_ASSERT_EQUAL_UINT32(0U, frames);
+
+    /* Refused, it leaves the timer as it was. */
+    TEST_ASSERT_EQUAL_UINT32(3U, tim.PSC);
+    TEST_ASSERT_EQUAL_UINT32(999U, tim.ARR);
 
     /* A handle that is not set up is refused by every call. */
     TEST_ASSERT_EQUAL(WS28XX_ERR_INVALID, ws28xx_set(&strip, 0U, 0xFFFFFFU));
@@ -463,46 +566,35 @@ static void test_each_channel_has_its_own_dma(void)
         {
             if (other != k)
             {
-                TEST_ASSERT_EQUAL(WS28XX_ERR_INVALID,
-                                  ws28xx_init(&strip, &board.timer, other * 4U, WS28XX_ORDER_GRB, memory, COUNT));
+                TEST_ASSERT_EQUAL(WS28XX_ERR_INVALID, ws28xx_init(&strip, &board.timer, CLOCK_MHZ,
+                                                                  other * 4U, memory, COUNT));
             }
         }
 
-        TEST_ASSERT_EQUAL(WS28XX_ERR_NONE, ws28xx_init(&strip, &board.timer, k * 4U, WS28XX_ORDER_GRB, memory, COUNT));
+        TEST_ASSERT_EQUAL(WS28XX_ERR_NONE,
+                          ws28xx_init(&strip, &board.timer, CLOCK_MHZ, k * 4U, memory, COUNT));
         TEST_ASSERT_EQUAL_PTR(&dma[k], asked);
         TEST_ASSERT_EQUAL_UINT32(k * 4U, last.channel);
     }
 }
 
 /*****************************************************************************************************/
-static void test_every_order(void)
+static void test_the_order(void)
 {
-    /* Red 255, green 128 and blue 0 go out as 255, 55 and 0, in the strip's order. */
-    const uint8_t expect[6][3] = {
-        [WS28XX_ORDER_GRB] = { 55U, 255U, 0U }, [WS28XX_ORDER_RGB] = { 255U, 55U, 0U },
-        [WS28XX_ORDER_BRG] = { 0U, 255U, 55U }, [WS28XX_ORDER_BGR] = { 0U, 55U, 255U },
-        [WS28XX_ORDER_RBG] = { 255U, 0U, 55U }, [WS28XX_ORDER_GBR] = { 55U, 0U, 255U },
-    };
+    /* Red 255, green 128 and blue 0 go out as 255, 55 and 0, in the order of this build. */
+    TEST_ASSERT_EQUAL(WS28XX_ERR_NONE, init(3U));
+    TEST_ASSERT_EQUAL(WS28XX_ERR_NONE, ws28xx_set(&strip, 1U, WS28XX_RGB(255U, 128U, 0U)));
+    TEST_ASSERT_EQUAL(WS28XX_ERR_NONE, ws28xx_show(&strip));
 
-    for (uint32_t order = 0U; order < 6U; order++)
-    {
-        setUp();
-        TEST_ASSERT_EQUAL(WS28XX_ERR_NONE,
-                          ws28xx_init(&strip, &board.timer, TIM_CHANNEL_1, (ws28xx_order_t)order, memory, 3U));
-        TEST_ASSERT_EQUAL(WS28XX_ERR_NONE, ws28xx_set(&strip, 1U, WS28XX_RGB(255U, 128U, 0U)));
-        TEST_ASSERT_EQUAL(WS28XX_ERR_NONE, ws28xx_show(&strip));
-
-        check_led(0U, 0U, 0U, 0U);
-        check_led(1U, expect[order][0], expect[order][1], expect[order][2]);
-        check_led(2U, 0U, 0U, 0U);
-        tearDown();
-    }
+    check_led(0U, 0U, 0U, 0U);
+    check_led(1U, 255U, 55U, 0U);
+    check_led(2U, 0U, 0U, 0U);
 }
 
 /*****************************************************************************************************/
 static void test_the_curve_and_the_brightness(void)
 {
-    TEST_ASSERT_EQUAL(WS28XX_ERR_NONE, ws28xx_init(&strip, &board.timer, TIM_CHANNEL_1, WS28XX_ORDER_RGB, memory, 1U));
+    TEST_ASSERT_EQUAL(WS28XX_ERR_NONE, init(1U));
     TEST_ASSERT_EQUAL(WS28XX_ERR_NONE, ws28xx_set(&strip, 0U, 0x8001FFU));
 
     /* 128 looks half as bright as 255, and a dim 1 stays lit. */
@@ -544,7 +636,7 @@ static void test_set_and_fill(void)
     {
         check_led(led, 0U, 0U, 255U);
     }
-    check_led(COUNT - 1U, 0U, 255U, 0U);
+    check_led(COUNT - 1U, 255U, 0U, 0U);
 
     TEST_ASSERT_EQUAL(WS28XX_ERR_NONE, ws28xx_fill(&strip, 0U));
     TEST_ASSERT_EQUAL(WS28XX_ERR_NONE, ws28xx_show(&strip));
@@ -601,20 +693,54 @@ static void test_show_waits_for_the_frame_and_the_reset(void)
 static void test_the_reset_at_any_point_of_a_ms(void)
 {
     /* A frame that starts at any point of a ms, then one more at once. Its
-       length goes over ms after ms, so the reset is cut as short as it gets. */
-    for (uint16_t count = 1U; count <= 140U; count++)
+       length goes over ms after ms, so the reset is cut as short as it gets.
+       10 MHz makes the bit 1.3 us, 4 % longer than 1.25: a long frame is out
+       later than the time a bit of WS28XX_BIT_NS gives it. 9 MHz makes it
+       shorter. */
+    const uint16_t clock[] = { CLOCK_MHZ, 10U, 9U };
+
+    for (uint32_t c = 0U; c < sizeof(clock) / sizeof(clock[0]); c++)
     {
-        for (uint64_t phase = 0U; phase < MS; phase += 50000U)
+        /* A build whose times these clocks cannot keep apart has its own test of that. */
+        if (!timing_for(clock[c]).ok)
         {
-            setUp();
-            TEST_ASSERT_EQUAL(WS28XX_ERR_NONE, init(count));
-            now = ((now / MS) + 1000U) * MS + phase;
-            TEST_ASSERT_EQUAL(WS28XX_ERR_NONE, ws28xx_show(&strip));
-            TEST_ASSERT_EQUAL(WS28XX_ERR_NONE, ws28xx_show(&strip));
-            TEST_ASSERT_EQUAL_UINT32(4U, frames);
-            tearDown();
+            continue;
+        }
+
+        for (uint16_t count = 1U; count <= 140U; count++)
+        {
+            for (uint64_t phase = 0U; phase < MS; phase += 50000U)
+            {
+                setUp();
+                clock_mhz = clock[c];
+                TEST_ASSERT_EQUAL(WS28XX_ERR_NONE, init(count));
+                now = ((now / MS) + 1000U) * MS + phase;
+                TEST_ASSERT_EQUAL(WS28XX_ERR_NONE, ws28xx_show(&strip));
+                TEST_ASSERT_EQUAL(WS28XX_ERR_NONE, ws28xx_show(&strip));
+                TEST_ASSERT_EQUAL_UINT32(4U, frames);
+                tearDown();
+            }
         }
     }
+}
+
+/*****************************************************************************************************/
+static void test_a_long_strip_on_a_slow_clock(void)
+{
+    /* The whole counts make the bit 4 % long at 10 MHz: 3.3 ms over a frame of
+       2730 LEDs, many times the reset. */
+    clock_mhz = 10U;
+    if (!timing_for(clock_mhz).ok)
+    {
+        TEST_IGNORE_MESSAGE("10 MHz cannot keep the times of this build apart");
+    }
+    TEST_ASSERT_EQUAL(WS28XX_ERR_NONE, init(WS28XX_MAX));
+    for (uint32_t n = 0U; n < 3U; n++)
+    {
+        TEST_ASSERT_EQUAL(WS28XX_ERR_NONE, ws28xx_set(&strip, WS28XX_MAX - 1U, 0xFFFFFFU));
+        TEST_ASSERT_EQUAL(WS28XX_ERR_NONE, ws28xx_show(&strip));
+    }
+    TEST_ASSERT_EQUAL_UINT32(5U, frames);
 }
 
 /*****************************************************************************************************/
@@ -625,19 +751,22 @@ static void test_how_long_show_waits(void)
 
     for (uint32_t i = 0U; i < sizeof(count) / sizeof(count[0]); i++)
     {
-        uint64_t frame_ns = ((uint64_t)count[i] * 24U + 4U) * BIT_NS;
+        uint64_t frame_ns;
         uint64_t called;
 
         setUp();
         TEST_ASSERT_EQUAL(WS28XX_ERR_NONE, init(count[i]));
-        called = now;
+        frame_ns = bits_ns((uint64_t)count[i] * 24U + 4U);
+        called   = now;
         TEST_ASSERT_EQUAL(WS28XX_ERR_NONE, ws28xx_show(&strip));
 
         TEST_ASSERT_TRUE(last.at - frame[1].at <= frame_ns + RESET_NS + 2U * MS);
+#if SHIPPED_TIMES
         if (count[i] == 30U)
         {
             TEST_ASSERT_TRUE(last.at - called <= 3U * MS);
         }
+#endif
 
         /* After a long pause it does not wait at all. */
         now += 1000U * MS;
@@ -687,6 +816,8 @@ static void test_the_hal_refusing(void)
 /*****************************************************************************************************/
 static void test_the_counter_stands_still_for_the_start(void)
 {
+    /* Running as the user may have left it, with the setup not yet taken. */
+    tim.CR1 = TIM_CR1_CEN;
     TEST_ASSERT_EQUAL(WS28XX_ERR_NONE, init(COUNT));
     TEST_ASSERT_TRUE((tim.CR1 & TIM_CR1_CEN) != 0U);
 
@@ -734,15 +865,15 @@ static void call_with_null(int which)
     switch (which)
     {
     case 0:
-        (void)ws28xx_init(NULL, &board.timer, TIM_CHANNEL_1, WS28XX_ORDER_GRB, memory, COUNT);
+        (void)ws28xx_init(NULL, &board.timer, CLOCK_MHZ, TIM_CHANNEL_1, memory, COUNT);
         break;
 
     case 1:
-        (void)ws28xx_init(&strip, NULL, TIM_CHANNEL_1, WS28XX_ORDER_GRB, memory, COUNT);
+        (void)ws28xx_init(&strip, NULL, CLOCK_MHZ, TIM_CHANNEL_1, memory, COUNT);
         break;
 
     case 2:
-        (void)ws28xx_init(&strip, &board.timer, TIM_CHANNEL_1, WS28XX_ORDER_GRB, NULL, COUNT);
+        (void)ws28xx_init(&strip, &board.timer, CLOCK_MHZ, TIM_CHANNEL_1, NULL, COUNT);
         break;
 
     case 3:
@@ -785,16 +916,16 @@ int main(void)
     UNITY_BEGIN();
 
     RUN_TEST(test_init_holds_the_line_low_then_switches_every_led_off);
-    RUN_TEST(test_the_high_times_fit_every_chip);
-    RUN_TEST(test_a_timer_period_out_of_range_is_refused);
+    RUN_TEST(test_the_timer_for_every_clock);
     RUN_TEST(test_bad_arguments_are_refused);
     RUN_TEST(test_each_channel_has_its_own_dma);
-    RUN_TEST(test_every_order);
+    RUN_TEST(test_the_order);
     RUN_TEST(test_the_curve_and_the_brightness);
     RUN_TEST(test_set_and_fill);
     RUN_TEST(test_a_frame_going_out_keeps_what_it_has);
     RUN_TEST(test_show_waits_for_the_frame_and_the_reset);
     RUN_TEST(test_the_reset_at_any_point_of_a_ms);
+    RUN_TEST(test_a_long_strip_on_a_slow_clock);
     RUN_TEST(test_how_long_show_waits);
     RUN_TEST(test_no_dma_interrupt_is_an_error);
     RUN_TEST(test_the_hal_refusing);

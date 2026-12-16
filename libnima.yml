@@ -31,7 +31,7 @@ requires:
   peripherals:
     - type: tim
       count: 1
-      note: one channel in PWM Generation, a period of 1.25 us, and a DMA from memory, byte to word, normal mode
+      note: one channel in PWM Generation, and its DMA from memory, byte to word, normal mode
 
 stm32:
   requires:
@@ -44,9 +44,9 @@ stm32:
 # Every file keeps the path it has here, so src/ lands in the user's project
 # just as it sits.
 
-# There is no configuration file: ws28xx has no settings.
 headers:
   - src/ws28xx.h
+  - src/ws28xx_config.h   # replaced on install, its USER CODE section kept
 sources:
   - src/ws28xx.c
 
