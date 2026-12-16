@@ -1,26 +1,341 @@
-# WS28XX (WS2811,WS2812,WS2812B,WS2815) LED Series Library for STM32 (PWM + DMA)  
----  
-## Please Do not Forget to get STAR, DONATE and support me on social networks. Thank you. :sparkling_heart:  
----   
--  Author:     Nima Askari  
--  Github:     https://www.github.com/NimaLTD
--  Youtube:    https://www.youtube.com/@nimaltd  
--  LinkedIn:   https://www.linkedin.com/in/nimaltd  
--  Instagram:  https://instagram.com/github.NimaLTD
----
-* Install Library from https://github.com/nimaltd/STM32-PACK/raw/main/WS28XX/NimaLTD.I-CUBE-WS28XX.pdsc
-* Add and enable it.
-* Configure Bit Length and ... .
-* Enable a TIMER with Internal clock and one channel PWM as default mode.
-* Enable DMA for PWM channel, set Direction Memory to Peripheral, select Increment Memory, set Memory Data Width to Byte, and set Peripheral Data Width to Half-Word.
-* Select 'Generate peripheral initialization as a pair of .c/.h files per peripheral' on the Code Generator Tab.
-* Generate Code.
-* Define a structure of `WS28XX_HandleTypeDef`.
-* Call `WS28XX_Init()` and enjoy.
----
-# Watch the Video:
-<div align="center">
-  <a href="https://www.youtube.com/watch?v=TBYatUxH6Ek"><img src="https://img.youtube.com/vi/TBYatUxH6Ek/0.jpg" alt="Video"></a>
-</div>
+# 🌈 ws28xx
 
+[![CI](https://github.com/nimaltd/ws28xx/actions/workflows/ci.yml/badge.svg)](https://github.com/nimaltd/ws28xx/actions/workflows/ci.yml)
+[![Stars](https://img.shields.io/github/stars/nimaltd/ws28xx?style=social)](https://github.com/nimaltd/ws28xx)
+[![License](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE.md)
 
+A driver for WS2811, WS2812, WS2812B, WS2813, WS2815 and SK6812 LED strips, written in C for the STM32 HAL.
+
+One timer channel in PWM and its DMA send the bits, so the CPU is free while they go out, and an interrupt cannot make a bit too long. It works on any STM32 family, bare metal or with an RTOS.
+
+---
+
+## ✨ What you get
+
+- `ws28xx_set()` and `ws28xx_fill()` for the colours, and `ws28xx_show()` to send them
+- One timing for every chip in the name. The high of a 0 and of a 1 fit all of their datasheets, so there is nothing to set
+- All six colour orders, for each strip of its own
+- A brightness for the whole strip, and a gamma curve, so 128 looks half as bright as 255 and fades look even
+- Every frame waits for the last one and the reset after it, so none is lost or cut short
+- Several strips, each with as many LEDs as it has, 1 to 2730
+- No configuration file. There is nothing to set
+- Small: 1 KB of flash, and 27 bytes of RAM for each LED, in memory you give it
+- Unit tested on every commit
+
+---
+
+## 📁 Layout
+
+```
+src/    ws28xx.h, ws28xx.c, ws28xx_version.h
+test/   host unit tests, run on a PC
+```
+
+Installed into a project, the code keeps its `src/` folder, with the README, changelog and licence files around it. There is no `test/`: the section below about the tests refers to this repository, not to an installed copy.
+
+`ws28xx_version.h` is for code that needs to know the version: `#if WS28XX_VERSION >= WS28XX_VERSION_OF(4, 0, 0)`, or `WS28XX_VERSION_STRING` to print it.
+
+---
+
+## ⚙️ Installing it
+
+[libNIMA](https://github.com/nimaltd/libNIMA) copies the library into your project and adds it to your CMake, STM32CubeIDE, Keil, IAR or Makefile project for you. Your project file is backed up first.
+
+Get it once per machine from [its releases page](https://github.com/nimaltd/libNIMA/releases/latest): the installer for Windows, macOS or Linux, which puts the `libnima` command on your PATH as well.
+
+Then, from the root of your STM32 project:
+
+```bash
+libnima nimaltd/ws28xx
+```
+
+### From a downloaded zip
+
+Downloaded this repository with **Code**, **Download ZIP**? Give libNIMA the zip in place of `nimaltd/ws28xx`, with no need to unpack it:
+
+```bash
+libnima D:/Downloads/ws28xx-main.zip
+```
+
+Only the files the library needs are copied into your project, and the zip is left alone. An unpacked folder works the same way. [libNIMA's README](https://github.com/nimaltd/libNIMA#using-it) has every option, and how to install on a machine with no internet at all.
+
+### Updating, and pinning a version
+
+Run the same command again, and the code is replaced.
+
+By default you get the newest code on `main`. To hold a project on one version, add `--ref` with a commit:
+
+```bash
+libnima nimaltd/ws28xx --ref XXXXXXX
+```
+
+### Or copy the files in by hand
+
+1. Copy `src/ws28xx.h` and `src/ws28xx_version.h` into your project's `Core/Inc`
+2. Copy `src/ws28xx.c` into your project's `Core/Src`
+
+### Or add the whole repository to a CMake build
+
+If you keep this repository as a submodule rather than installing it:
+
+```cmake
+add_subdirectory(ws28xx)
+target_link_libraries(${CMAKE_PROJECT_NAME} nimaltd::ws28xx)
+```
+
+`target_link_libraries` has no `PRIVATE` on purpose. CubeMX links your application without one, and CMake refuses to mix the two forms on one target.
+
+The target is INTERFACE, the same kind `libnima` writes: the sources compile as part of your own target, so they find `main.h` and the HAL with your include paths and defines.
+
+---
+
+## 🔌 Wiring and CubeMX
+
+| Strip | Goes to |
+|---|---|
+| GND | Ground, shared with the MCU |
+| 5 V, or 12 V for a WS2811 or WS2815 strip | Its own supply, strong enough for every LED at full white |
+| DIN | The pin of the timer channel, through a resistor of 330 ohm near the strip |
+
+A strip on 5 V wants 3.5 V for a high, and an STM32 gives 3.3 V. Most strips take it all the same. For one that does not, put a 74AHCT125 between, on 5 V.
+
+In CubeMX, for one timer:
+
+1. **Clock Source**: Internal Clock. The channel wired to the strip: **PWM Generation CHx**
+2. **Parameter Settings**: Prescaler **0**, Counter Mode Up, **Counter Period** from the table below, PWM mode 1, Pulse 0
+3. **DMA Settings**: **Add** the request of that channel, `TIMx_CHy`. Direction **Memory To Peripheral**, Mode **Normal**, **Increment Address** for the memory only, Data Width **Byte** for the memory and **Word** for the peripheral
+4. On an F2, F4, F7 or H7, tick **Use Fifo** there as well. Their DMA cannot turn bytes into words without it
+5. **NVIC**: the DMA interrupt is on, CubeMX does it by itself. Leave it on: a frame ends there
+
+The Counter Period is the timer clock in MHz, times 1.25, less 1. That makes a bit 1.25 us long, which is what every one of these chips takes. The timer clock is in CubeMX's Clock Configuration, as "APB1 Timer clocks" or "APB2 Timer clocks", whichever bus your timer is on. The datasheet says which.
+
+| Timer clock | Counter Period | Timer clock | Counter Period |
+|---|---|---|---|
+| 8 MHz | 9 | 100 MHz | 124 |
+| 16 MHz | 19 | 120 MHz | 149 |
+| 24 MHz | 29 | 144 MHz | 179 |
+| 32 MHz | 39 | 160 MHz | 199 |
+| 48 MHz | 59 | 168 MHz | 209 |
+| 64 MHz | 79 | 170 MHz | 212 |
+| 72 MHz | 89 | 180 MHz | 224 |
+| 80 MHz | 99 | 216 MHz | 269 |
+| 84 MHz | 104 | 240 MHz | 299 |
+| 96 MHz | 119 | 250 MHz | 312 |
+
+From 8 MHz to 364 MHz all is well. Over that, set the Prescaler to 1 and count with half the clock.
+
+The peripheral is **Word** so that a 32 bit timer, such as TIM2 or TIM5, gets the right value: a half word is written into both halves of a 32 bit register. A 16 bit timer takes a half word as well.
+
+On an F7 or H7 with the data cache on, the DMA and the CPU can see different copies of the memory. Keep the strip's memory where the cache does not reach, or turn the cache off. On an H7, DMA1 and DMA2 cannot reach the DTCM RAM at `0x20000000`, so keep it in AXI SRAM at `0x24000000` or higher.
+
+---
+
+## 🚀 Getting started
+
+```c
+#include "ws28xx.h"
+
+#define LEDS 60
+
+ws28xx_t strip;
+uint8_t  strip_memory[WS28XX_SIZE(LEDS)];
+
+int main(void)
+{
+    /* ... HAL init, MX_DMA_Init(), MX_TIM3_Init() ... */
+
+    ws28xx_init(&strip, &htim3, TIM_CHANNEL_1, WS28XX_ORDER_GRB, strip_memory, LEDS);
+
+    while (1)
+    {
+        for (uint16_t i = 0; i < LEDS; i++)
+        {
+            ws28xx_fill(&strip, 0);
+            ws28xx_set(&strip, i, 0xFF8000);    /* orange, 0xRRGGBB */
+            ws28xx_show(&strip);
+            HAL_Delay(20);
+        }
+    }
+}
+```
+
+Every call returns `WS28XX_ERR_NONE` when it worked, which is 0. So check for it by name: `if (ws28xx_show(...))` would mean "if it failed".
+
+`ws28xx_init()` holds the line low for the reset first, then switches every LED off. It takes a few ms.
+
+### Colours
+
+A colour is `0xRRGGBB`, the way the web writes it, or made from its parts:
+
+```c
+ws28xx_set(&strip, 0, 0x00FF00);                    /* green */
+ws28xx_set(&strip, 1, WS28XX_RGB(255, 128, 0));     /* orange */
+ws28xx_set(&strip, 2, WS28XX_RGB565(0xF81F));       /* magenta, as a small display has it */
+```
+
+LED 0 is the one nearest the MCU. The strip shows the colours with the next `ws28xx_show()`, and they can change at any time, also while a frame goes out: that one keeps what it had.
+
+The order is the one the strip takes red, green and blue in:
+
+| Order | For |
+|---|---|
+| `WS28XX_ORDER_GRB` | WS2812, WS2812B, WS2813, WS2815, SK6812 |
+| `WS28XX_ORDER_RGB` | Most WS2811 |
+| `WS28XX_ORDER_BRG`, `_BGR`, `_RBG`, `_GBR` | Strips made another way. Show red: what lights up says which |
+
+### Brightness
+
+```c
+ws28xx_brightness(&strip, 64);
+```
+
+0 is off and 255 is full, where `ws28xx_init()` starts. It counts from the next `ws28xx_show()`, for the whole strip, and the colours keep their values, so it can go up again with nothing lost.
+
+Brightness and colours go through a gamma curve, the way a screen shows them. An LED gives light in step with its value, but the eye sees much more change at the low end, so 128 is sent as 55, which looks half as bright as 255. A dim colour is never sent as 0: anything that is not 0 lights the LED at least a little.
+
+### How long it takes
+
+A frame takes 30 us for each LED, 1.8 ms for 60 and 9 ms for 300. `ws28xx_show()` returns once the DMA has it, and the CPU is free while it goes out.
+
+`ws28xx_show()` waits first, but only while the last frame and the reset after it are not over: up to 3 ms for a strip of 30 LEDs, and 1 ms more for each 33 after that. A loop that calls it as fast as it can sends 250 frames a second to 60 LEDs, much more than the eye can tell.
+
+The reset is the low that makes the LEDs show what they got: at least 280 us, which is what the WS2812B of today, the WS2813 and the WS2815 want.
+
+### With an RTOS
+
+Nothing in ws28xx waits on an RTOS, so it works with any, or none. A strip is for one thread at a time, or for the super loop. Not from an interrupt: `ws28xx_show()` counts on `HAL_GetTick()`.
+
+### Several strips
+
+Each has a `ws28xx_t`, its memory, and **a timer of its own**. Two strips on two channels of one timer do not work: a frame for one stops the counter for a moment, and the other's frame with it.
+
+### Memory
+
+`WS28XX_SIZE(count)` bytes: 3 for each LED's colour, 24 for its bits as the timer takes them, and 4 more. 1624 bytes for 60 LEDs, 8104 for 300. The `ws28xx_t` is 36 bytes on top.
+
+---
+
+## 🧰 API
+
+| Function | What it does |
+|---|---|
+| `ws28xx_err_t ws28xx_init(ws28xx_t *handle, TIM_HandleTypeDef *htim, uint32_t channel, ws28xx_order_t order, uint8_t *memory, uint16_t count)` | Set up a strip and switch every LED off. Call it once for each |
+| `ws28xx_err_t ws28xx_set(ws28xx_t *handle, uint16_t index, uint32_t color)` | Give one LED a colour |
+| `ws28xx_err_t ws28xx_fill(ws28xx_t *handle, uint32_t color)` | Give every LED the same colour. 0 for all off |
+| `ws28xx_err_t ws28xx_brightness(ws28xx_t *handle, uint8_t level)` | 0 for off to 255 |
+| `ws28xx_err_t ws28xx_show(ws28xx_t *handle)` | Send the colours to the strip |
+
+| Macro | What it is |
+|---|---|
+| `WS28XX_SIZE(count)` | The bytes of memory a strip of `count` LEDs needs |
+| `WS28XX_RGB(red, green, blue)` | A colour from its parts, 0 to 255 each |
+| `WS28XX_RGB565(color)` | A colour from 16 bit RGB565 |
+| `WS28XX_MAX` | The most LEDs one strip can have, 2730 |
+
+| Error | Means |
+|---|---|
+| `WS28XX_ERR_NONE` | Done |
+| `WS28XX_ERR_INVALID` | A handle that is not set up, an LED the strip has not, or from `ws28xx_init()`: a channel that is not 1 to 4, a Counter Period out of range, a channel with no DMA, or 0 or more than 2730 LEDs |
+| `WS28XX_ERR_HAL` | `HAL_TIM_PWM_Start_DMA()` refused, as when your code started the channel as well |
+| `WS28XX_ERR_DMA` | The last frame never ended: the DMA interrupt is off, or the DMA is circular |
+
+A `NULL` pointer is a bug in the calling code, so it is not returned as an error: `assert_param()` stops at it, the way the HAL does. That needs **Enable Full Assert** in CubeMX (Project Manager, Code Generator), which defines `USE_FULL_ASSERT`. Turn it on while developing, and a `NULL` lands in `assert_failed()` with the file and line. Without it, nothing checks.
+
+---
+
+## 🧪 Running the tests
+
+The tests run on your PC, not on hardware. They have a timer and a DMA of their own, which keep the time each frame takes and look at every bit that goes out: every order, the gamma and the brightness, timer clocks from 8 to 364 MHz, a frame started at any point of a ms, a DMA that never ends, and a frame that must not start before the last one and its reset are over. You need cmake and any C compiler, nothing else: [Unity](https://github.com/ThrowTheSwitch/Unity) is vendored into `test/unity/`, so there is nothing to install.
+
+One command does everything:
+
+```bash
+python test/run_tests.py
+```
+
+It configures, builds and runs the suite, then tells you plainly whether it passed. Add `--clean` to start from an empty build folder.
+
+If you prefer doing it by hand:
+
+```bash
+cmake -S test -B test/build
+cmake --build test/build
+ctest --test-dir test/build --output-on-failure
+```
+
+---
+
+## ⬆️ Coming from version 3
+
+| Was | Is now |
+|---|---|
+| `WS28XX_HandleTypeDef` | `ws28xx_t`, and `uint8_t memory[WS28XX_SIZE(count)]` beside it |
+| `WS28XX_Init(&h, &htim3, 72, TIM_CHANNEL_1, 60)` | `ws28xx_init(&h, &htim3, TIM_CHANNEL_1, WS28XX_ORDER_GRB, memory, 60)`, and the Counter Period set in CubeMX |
+| `WS28XX_SetPixel_RGB(&h, i, r, g, b)` | `ws28xx_set(&h, i, WS28XX_RGB(r, g, b))` |
+| `WS28XX_SetPixel_RGB_888(&h, i, color)` | `ws28xx_set(&h, i, color)` |
+| `WS28XX_SetPixel_RGB_565(&h, i, color)` | `ws28xx_set(&h, i, WS28XX_RGB565(color))` |
+| `WS28XX_SetPixel_RGBW_888()` and `_RGBW_565()` | `ws28xx_set()`, and `ws28xx_brightness()` for the whole strip |
+| `WS28XX_Update(&h)` | `ws28xx_show(&h)` |
+| `COLOR_RGB888_ORANGE` and the others | The number itself, `0xFFA500` |
+| `NimaLTD.I-CUBE-WS28XX_conf.h` | Gone, with the CubeMX pack. Install with libNIMA |
+| `WS28XX_PIXEL_MAX` | The `count` given to `ws28xx_init()` |
+| `WS28XX_PULSE_LENGTH_NS`, `_0_NS`, `_1_NS` | The Counter Period in CubeMX. The highs fit every chip |
+| `WS28XX_ORDER` | The `order` given to `ws28xx_init()` |
+| `WS28XX_GAMMA` | Always on, as it was by default |
+| `WS28XX_RTOS` | Gone. Nothing waits on an RTOS |
+| A `bool` from every function | A `ws28xx_err_t`, where 0 means done |
+
+In CubeMX, set the Counter Period from the table above: version 3 set it itself, from the clock it was given. The DMA's data widths can stay as they were, byte and half word, on a 16 bit timer.
+
+The [changelog](CHANGELOG.md) lists what is fixed.
+
+---
+
+## 🛠️ Troubleshooting
+
+**`WS28XX_ERR_INVALID` from `ws28xx_init()`.** Most likely the channel has no DMA, so look at DMA Settings in CubeMX. Then at the Counter Period.
+
+**`WS28XX_ERR_DMA`.** The DMA interrupt is off in NVIC, or the DMA's Mode is Circular. It has to be Normal.
+
+**`WS28XX_ERR_HAL`.** Something else started the channel, such as a `HAL_TIM_PWM_Start()` in your code. ws28xx starts it itself.
+
+**No error, and nothing lights up, or every LED is white.** Look at the DMA's data widths, byte for the memory and word for the peripheral, and on an F2, F4, F7 or H7 at Use Fifo. Older CubeMX versions call `MX_DMA_Init()` after the timer's init, which leaves the DMA dead: move it up, before `MX_TIMx_Init()`.
+
+**Red and green are the wrong way round.** The order: `WS28XX_ORDER_RGB` in place of `WS28XX_ORDER_GRB`, or the other way.
+
+**The first LED flickers, or shows nonsense.** Ground shared with the MCU, the 330 ohm resistor near the strip, and a level shifter for a strip that wants 3.5 V.
+
+**The far end of a long strip goes yellow or red.** The strip's own wires drop the voltage. Feed the supply in at both ends, or every 100 LEDs or so.
+
+---
+
+## 🤝 Contributing
+
+Bug reports and pull requests are welcome. See [CONTRIBUTING.md](CONTRIBUTING.md) for the style rules and how to run the tests. Nothing to sign, just open a pull request.
+
+---
+
+## 💖 Support
+
+I write these libraries in my own time and give them away, because good tools should be easy to get. If this one saved you an afternoon, there are two things that genuinely help:
+
+**⭐ Star the repo.** It costs you one click, it helps other engineers find the library, and it is the main reason I keep going.
+
+**☕ [Buy me a coffee on Ko-fi](https://ko-fi.com/nimaltd).** Any amount is a real motivation to keep writing, documenting and maintaining this work.
+
+[![GitHub](https://img.shields.io/badge/GitHub-Follow-black?style=for-the-badge&logo=github)](https://github.com/NimaLTD)
+[![YouTube](https://img.shields.io/badge/YouTube-Subscribe-red?style=for-the-badge&logo=youtube)](https://youtube.com/@nimaltd)
+[![Instagram](https://img.shields.io/badge/Instagram-Follow-purple?style=for-the-badge&logo=instagram)](https://instagram.com/github.nimaltd)
+[![LinkedIn](https://img.shields.io/badge/LinkedIn-Connect-blue?style=for-the-badge&logo=linkedin)](https://linkedin.com/in/nimaltd)
+[![Email](https://img.shields.io/badge/Email-Contact-red?style=for-the-badge&logo=gmail)](mailto:nima.askari@gmail.com)
+[![Ko-fi](https://img.shields.io/badge/Ko--fi-Support-orange?style=for-the-badge&logo=ko-fi)](https://ko-fi.com/nimaltd)
+
+---
+
+## 📜 License
+
+Apache License 2.0. See [LICENSE.md](LICENSE.md).
+
+You are free to use this in commercial and closed source products. What the license asks in return is that you keep the copyright notice and pass along the [NOTICE](NOTICE) file, so the credit travels with the code.
+
+The test folder vendors [Unity](https://github.com/ThrowTheSwitch/Unity) under its own MIT license, kept in [test/unity/LICENSE.txt](test/unity/LICENSE.txt). It is only used for testing and is not part of what you flash to a device.
