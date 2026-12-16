@@ -115,6 +115,7 @@ typedef enum
     WS28XX_ERR_INVALID = 1, /**< No ws28xx_init(), a value out of range, or a channel with no DMA. */
     WS28XX_ERR_HAL     = 2, /**< HAL_TIM_PWM_Start_DMA() refused.                               */
     WS28XX_ERR_DMA     = 3, /**< The last frame never ended: no DMA interrupt, or circular DMA. */
+    WS28XX_ERR_BUSY    = 4, /**< From ws28xx_show_nb(): the last frame or its reset is not over. */
 
 } ws28xx_err_t;
 
@@ -174,9 +175,16 @@ ws28xx_err_t ws28xx_brightness(ws28xx_t *handle, uint8_t level);
 /*****************************************************************************************************/
 /**
  * @brief Send the colours to the strip. It returns while the DMA sends them.
- * @note  It waits first, only while the last frame is still going out. Not from an interrupt.
+ * @note  It waits first, only while the last frame and its reset are not over, and with an
+ *        RTOS it sleeps meanwhile. Not from an interrupt.
  */
 ws28xx_err_t ws28xx_show(ws28xx_t *handle);
+
+/*****************************************************************************************************/
+/**
+ * @brief Send the colours if the last frame and its reset are over, else WS28XX_ERR_BUSY at once.
+ */
+ws28xx_err_t ws28xx_show_nb(ws28xx_t *handle);
 
 #ifdef __cplusplus
 }

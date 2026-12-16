@@ -24,16 +24,32 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
+      # ws28xx waits through osal, so it is built here against the real one, from
+      # its default branch, which is also what libNIMA fetches.
+      - name: Fetch osal
+        uses: actions/checkout@v7
+        with:
+          repository: nimaltd/osal
+          path: osal
+
       # Third party action, pinned to the v1.13.0 commit rather than the tag, so
       # the code that runs here cannot change without this line changing.
       - name: Install arm-none-eabi-gcc
         uses: carlosperate/arm-none-eabi-gcc-action@98c40e51546516419841748d3210c290df0d2c6c
 
       # Proves the library builds for the targets it is written for. The test
-      # stub stands in for the application's main.h.
+      # stub stands in for the application's main.h, and osal's own stubs for
+      # the RTOS headers. For every core with osal_config.h as it ships, then on
+      # one core for every RTOS: defining its include guard skips the file, and
+      # the setting is given on the command line instead.
       - name: Compile
         run: |
           flags="-mthumb -std=c11 -Wall -Wextra -Wpedantic -Werror -Wundef -Os"
+          include="-Itest/stub -Iosal/src -Iosal/test/stub"
           for cpu in cortex-m0 cortex-m0plus cortex-m4 cortex-m7 cortex-m33; do
-            arm-none-eabi-gcc -c src/ws28xx.c -o /tmp/ws28xx.o -Itest/stub $flags -mcpu=$cpu
+            arm-none-eabi-gcc -c src/ws28xx.c -o /tmp/ws28xx.o $include $flags -mcpu=$cpu
+          done
+          for rtos in NONE CMSIS_V1 CMSIS_V2 THREADX; do
+            arm-none-eabi-gcc -c src/ws28xx.c -o /tmp/ws28xx_$rtos.o $include $flags -mcpu=cortex-m4 \
+              -DOSAL_CONFIG_H -DOSAL_RTOS=OSAL_RTOS_$rtos
           done

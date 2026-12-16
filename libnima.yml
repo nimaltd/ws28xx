@@ -27,7 +27,8 @@ provides: []
 # What the project has to offer before this library works.
 requires:
   libnima: 1.5.0       # the oldest libNIMA that reads this file
-  libraries: []        # none
+  libraries:
+    - nimaltd/osal >= 1.1.0   # osal_pause() for the wait in ws28xx_show(), bare metal or RTOS
   peripherals:
     - type: tim
       count: 1
@@ -37,7 +38,7 @@ stm32:
   requires:
     hal: true             # HAL TIM, DMA and the tick
     cmsis: false
-    rtos: optional        # nothing in it waits on an RTOS, so any or none
+    rtos: optional        # none, or FreeRTOS or ThreadX, set in osal_config.h
     hal_modules: [tim, dma]   # must be enabled in stm32xxxx_hal_conf.h
     c_standard: c11
 

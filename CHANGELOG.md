@@ -53,13 +53,18 @@ Written anew. The [README](README.md) lists every old call with its new one, und
 
 - `NimaLTD.I-CUBE-WS28XX_conf.h`, for `ws28xx_config.h`, and the STM32CubeMX pack.
 - `WS28XX_PIXEL_MAX`, for the count given to `ws28xx_init()`, and `WS28XX_GAMMA`.
-- The RTOS setting. Nothing in the library waits on an RTOS.
+- `WS28XX_RTOS`. The RTOS is set once for every library, as `OSAL_RTOS` in the
+  `osal_config.h` of [osal](https://github.com/nimaltd/osal).
 - The `COLOR_RGB565_` and `COLOR_RGB888_` names. The numbers are the colours:
   `COLOR_RGB888_ORANGE` is `0xFFA500`.
 
 ### Added
 
 - `ws28xx_fill()`, for every LED at once.
+- `ws28xx_show_nb()`, for a loop that must not wait: it sends if the last frame and
+  its reset are over, and returns `WS28XX_ERR_BUSY` at once if not.
+- With an RTOS, `ws28xx_show()` sleeps a tick at a time while it waits, through
+  osal, so every other thread runs. Bare metal it asks again at once.
 - `WS28XX_ERR_DMA`, when a frame never ends: no DMA interrupt, or circular DMA.
 - Unit tests over a timer and DMA of their own, with CI on every commit.
 - `libnima.yml`, so [libNIMA](https://github.com/nimaltd/libNIMA) can install it.

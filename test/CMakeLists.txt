@@ -5,11 +5,16 @@ cmake_minimum_required(VERSION 3.16)
 project(ws28xx_tests LANGUAGES C)
 enable_testing()
 
-# ws28xx as the tests build it. The stub main.h stands in for your project's.
+# ws28xx as the tests build it. The stub main.h stands in for your project's, and
+# the osal in fake/ for the real one. ws28xx reaches the RTOS only through
+# osal_pause(), which the test file makes a sleep to the next tick, as with an
+# RTOS, or nothing, as bare metal, so there is no build per RTOS: those are
+# osal's tests to run.
 add_library(ws28xx STATIC ../src/ws28xx.c)
 target_include_directories(ws28xx PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}/../src
-    ${CMAKE_CURRENT_SOURCE_DIR}/stub)
+    ${CMAKE_CURRENT_SOURCE_DIR}/stub
+    ${CMAKE_CURRENT_SOURCE_DIR}/fake)
 target_compile_features(ws28xx PUBLIC c_std_11)
 
 # Unity is vendored in test/unity. It is third party code, so it is built as its
@@ -40,7 +45,8 @@ function(ws28xx_suite name)
     add_library(ws28xx_${name} STATIC ${CMAKE_CURRENT_SOURCE_DIR}/../src/ws28xx.c)
     target_include_directories(ws28xx_${name} PUBLIC
         ${CMAKE_CURRENT_SOURCE_DIR}/../src
-        ${CMAKE_CURRENT_SOURCE_DIR}/stub)
+        ${CMAKE_CURRENT_SOURCE_DIR}/stub
+        ${CMAKE_CURRENT_SOURCE_DIR}/fake)
     target_compile_definitions(ws28xx_${name} PUBLIC WS28XX_CONFIG_H ${ARGN})
     target_compile_features(ws28xx_${name} PUBLIC c_std_11)
 

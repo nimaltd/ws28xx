@@ -2,6 +2,7 @@ cmake_minimum_required(VERSION 3.16)
 
 # For a CMake project that does not use libnima. In your CMakeLists.txt:
 #
+#   add_subdirectory(osal)
 #   add_subdirectory(ws28xx)
 #   target_link_libraries(${CMAKE_PROJECT_NAME} nimaltd::ws28xx)
 #
@@ -15,3 +16,7 @@ add_library(nimaltd::ws28xx ALIAS ws28xx_lib)
 target_sources(ws28xx_lib INTERFACE ${CMAKE_CURRENT_SOURCE_DIR}/src/ws28xx.c)
 target_include_directories(ws28xx_lib INTERFACE ${CMAKE_CURRENT_SOURCE_DIR}/src)
 target_compile_features(ws28xx_lib INTERFACE c_std_11)
+
+# ws28xx_show() waits through osal. Add it to the build as well, with
+# add_subdirectory(osal), before or after this one.
+target_link_libraries(ws28xx_lib INTERFACE nimaltd::osal)

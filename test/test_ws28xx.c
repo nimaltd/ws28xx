@@ -18,6 +18,8 @@
  *              tearDown() fails a test where a frame started over one still
  *              going, with the counter running or the timer not loaded, or less
  *              than WS28XX_RESET_US after the last high of the one before.
+ *              osal_pause() sleeps to the next ms, as an RTOS wakes at its next
+ *              tick, or does nothing where a test says bare metal.
  *              The suite is built once for each setting it tries, see
  *              CMakeLists.txt.
  */
@@ -61,7 +63,7 @@
 #define TICK_CALLS_MAX      10000000UL
 
 /* Every call that takes a pointer, each tried with a NULL. */
-#define NULL_CALLS          7
+#define NULL_CALLS          8
 
 /*
  * ****************************************************************************************************
@@ -124,6 +126,8 @@ static uint16_t          clock_mhz;
 static uint64_t          now;
 static uint64_t          step;
 static uint32_t          tick_calls;
+static bool              rtos;
+static uint32_t          pauses;
 static bool              irq_on;
 static HAL_StatusTypeDef start_result;
 static frame_t           frame[FRAMES];
@@ -156,6 +160,16 @@ uint32_t HAL_GetTick(void)
 
     now += step;
     return (uint32_t)(now / MS);
+}
+
+/*****************************************************************************************************/
+void osal_pause(void)
+{
+    pauses++;
+    if (rtos)
+    {
+        now = ((now / MS) + 1U) * MS;
+    }
 }
 
 /*****************************************************************************************************/
@@ -421,6 +435,8 @@ void setUp(void)
     now             = 1000U * MS;
     step            = 1000U;
     tick_calls      = 0U;
+    rtos            = true;
+    pauses          = 0U;
     irq_on          = true;
     start_result    = HAL_OK;
     frames          = 0U;
@@ -548,6 +564,7 @@ static void test_bad_arguments_are_refused(void)
     TEST_ASSERT_EQUAL(WS28XX_ERR_INVALID, ws28xx_fill(&strip, 0xFFFFFFU));
     TEST_ASSERT_EQUAL(WS28XX_ERR_INVALID, ws28xx_brightness(&strip, 10U));
     TEST_ASSERT_EQUAL(WS28XX_ERR_INVALID, ws28xx_show(&strip));
+    TEST_ASSERT_EQUAL(WS28XX_ERR_INVALID, ws28xx_show_nb(&strip));
     TEST_ASSERT_EQUAL_UINT32(0U, frames);
 }
 
@@ -669,13 +686,14 @@ static void test_show_waits_for_the_frame_and_the_reset(void)
     const uint16_t count[] = { 1U, 30U, 100U, 1000U };
     const uint64_t took[]  = { 100U, 1000U, 50000U, 400000U };
 
-    for (uint32_t i = 0U; i < sizeof(count) / sizeof(count[0]); i++)
+    for (uint32_t i = 0U; i < (2U * sizeof(count) / sizeof(count[0])); i++)
     {
         for (uint32_t t = 0U; t < sizeof(took) / sizeof(took[0]); t++)
         {
             setUp();
+            rtos = (i % 2U) == 0U;
             step = took[t];
-            TEST_ASSERT_EQUAL(WS28XX_ERR_NONE, init(count[i]));
+            TEST_ASSERT_EQUAL(WS28XX_ERR_NONE, init(count[i / 2U]));
 
             for (uint32_t n = 0U; n < 5U; n++)
             {
@@ -709,12 +727,13 @@ static void test_the_reset_at_any_point_of_a_ms(void)
 
         for (uint16_t count = 1U; count <= 140U; count++)
         {
-            for (uint64_t phase = 0U; phase < MS; phase += 50000U)
+            for (uint64_t phase = 0U; phase < 2U * MS; phase += 50000U)
             {
                 setUp();
+                rtos      = (phase < MS);
                 clock_mhz = clock[c];
                 TEST_ASSERT_EQUAL(WS28XX_ERR_NONE, init(count));
-                now = ((now / MS) + 1000U) * MS + phase;
+                now = ((now / MS) + 1000U) * MS + (phase % MS);
                 TEST_ASSERT_EQUAL(WS28XX_ERR_NONE, ws28xx_show(&strip));
                 TEST_ASSERT_EQUAL(WS28XX_ERR_NONE, ws28xx_show(&strip));
                 TEST_ASSERT_EQUAL_UINT32(4U, frames);
@@ -768,14 +787,86 @@ static void test_how_long_show_waits(void)
         }
 #endif
 
+        /* Waiting, it pauses between two questions. */
+        TEST_ASSERT_TRUE(pauses > 0U);
+
         /* After a long pause it does not wait at all. */
         now += 1000U * MS;
         called = now;
+        pauses = 0U;
         TEST_ASSERT_EQUAL(WS28XX_ERR_NONE, ws28xx_show(&strip));
         TEST_ASSERT_TRUE(last.at - called <= 3U * step);
+        TEST_ASSERT_EQUAL_UINT32(0U, pauses);
         check_guard(count[i]);
         tearDown();
     }
+}
+
+/*****************************************************************************************************/
+static void test_show_nb_never_waits(void)
+{
+    /* A loop with other work, 10 us of it each turn, and a new colour each
+       turn. Right after init() its frame and reset are not over yet. */
+    uint32_t     busy = 0U;
+    ws28xx_err_t err  = WS28XX_ERR_BUSY;
+
+    TEST_ASSERT_EQUAL(WS28XX_ERR_NONE, init(COUNT));
+    pauses = 0U;
+
+    while (err == WS28XX_ERR_BUSY)
+    {
+        uint64_t called = now;
+
+        TEST_ASSERT_EQUAL(WS28XX_ERR_NONE,
+                          ws28xx_set(&strip, 0U, ((busy % 2U) == 0U) ? 0xFF0000U : 0x0000FFU));
+        err = ws28xx_show_nb(&strip);
+        TEST_ASSERT_TRUE_MESSAGE(now - called <= 3U * step, "ws28xx_show_nb() waited");
+        if (err == WS28XX_ERR_BUSY)
+        {
+            TEST_ASSERT_EQUAL_UINT32(2U, frames);
+            busy++;
+            now += 10000U;
+        }
+    }
+
+    /* It went out once ready, with the colour set last, and nothing paused. */
+    TEST_ASSERT_EQUAL(WS28XX_ERR_NONE, err);
+    TEST_ASSERT_TRUE(busy > 10U);
+    TEST_ASSERT_EQUAL_UINT32(3U, frames);
+    TEST_ASSERT_EQUAL_UINT32(0U, pauses);
+    check_led(0U, ((busy % 2U) == 0U) ? 255U : 0U, 0U, ((busy % 2U) == 0U) ? 0U : 255U);
+
+    /* And at once the next one is not ready. */
+    TEST_ASSERT_EQUAL(WS28XX_ERR_BUSY, ws28xx_show_nb(&strip));
+    TEST_ASSERT_EQUAL_UINT32(3U, frames);
+}
+
+/*****************************************************************************************************/
+static void test_show_nb_and_a_dma_that_never_ends(void)
+{
+    TEST_ASSERT_EQUAL(WS28XX_ERR_NONE, init(COUNT));
+    now = ((now / MS) + 1000U) * MS;
+
+    /* A frame whose DMA never ends is busy at first, then an error after 4
+       times its gap. */
+    TEST_ASSERT_EQUAL(WS28XX_ERR_NONE, ws28xx_show_nb(&strip));
+    irq_on = false;
+    TEST_ASSERT_EQUAL(WS28XX_ERR_BUSY, ws28xx_show_nb(&strip));
+    now += (uint64_t)strip.gap * 4U * MS;
+    TEST_ASSERT_EQUAL(WS28XX_ERR_BUSY, ws28xx_show_nb(&strip));
+    now += 2U * MS;
+    TEST_ASSERT_EQUAL(WS28XX_ERR_DMA, ws28xx_show_nb(&strip));
+
+    /* With the interrupt back, it goes on. */
+    irq_on = true;
+    TEST_ASSERT_EQUAL(WS28XX_ERR_NONE, ws28xx_show_nb(&strip));
+    TEST_ASSERT_EQUAL_UINT32(4U, frames);
+
+    /* And the HAL refusing is said too. */
+    now += 1000U * MS;
+    start_result = HAL_ERROR;
+    TEST_ASSERT_EQUAL(WS28XX_ERR_HAL, ws28xx_show_nb(&strip));
+    start_result = HAL_OK;
 }
 
 /*****************************************************************************************************/
@@ -888,6 +979,10 @@ static void call_with_null(int which)
         (void)ws28xx_brightness(NULL, 0U);
         break;
 
+    case 6:
+        (void)ws28xx_show_nb(NULL);
+        break;
+
     default:
         (void)ws28xx_show(NULL);
         break;
@@ -927,6 +1022,8 @@ int main(void)
     RUN_TEST(test_the_reset_at_any_point_of_a_ms);
     RUN_TEST(test_a_long_strip_on_a_slow_clock);
     RUN_TEST(test_how_long_show_waits);
+    RUN_TEST(test_show_nb_never_waits);
+    RUN_TEST(test_show_nb_and_a_dma_that_never_ends);
     RUN_TEST(test_no_dma_interrupt_is_an_error);
     RUN_TEST(test_the_hal_refusing);
     RUN_TEST(test_the_counter_stands_still_for_the_start);

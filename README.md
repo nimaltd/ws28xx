@@ -13,6 +13,7 @@ One timer channel in PWM and its DMA send the bits, so the CPU is free while the
 ## ✨ What you get
 
 - `ws28xx_set()` and `ws28xx_fill()` for the colours, and `ws28xx_show()` to send them
+- `ws28xx_show_nb()` for a loop that must not wait: it sends if the strip is ready, and says `WS28XX_ERR_BUSY` at once if not
 - One timing for every chip in the name, as it ships: the high of a 0 and of a 1 fit all of their datasheets
 - The timer set up from its clock by `ws28xx_init()`, so CubeMX needs no prescaler or period worked out
 - All six colour orders
@@ -50,6 +51,8 @@ Then, from the root of your STM32 project:
 libnima nimaltd/ws28xx
 ```
 
+ws28xx waits through [osal](https://github.com/nimaltd/osal), so with an RTOS the wait sleeps and other threads run. libNIMA puts osal in first, and asks for its folder like any library. If another library already brought osal into your project, that copy is kept and nothing is asked.
+
 ### From a downloaded zip
 
 Downloaded this repository with **Code**, **Download ZIP**? Give libNIMA the zip in place of `nimaltd/ws28xx`, with no need to unpack it:
@@ -58,11 +61,11 @@ Downloaded this repository with **Code**, **Download ZIP**? Give libNIMA the zip
 libnima D:/Downloads/ws28xx-main.zip
 ```
 
-Only the files the library needs are copied into your project, and the zip is left alone. An unpacked folder works the same way. [libNIMA's README](https://github.com/nimaltd/libNIMA#using-it) has every option, and how to install on a machine with no internet at all.
+Only the files the library needs are copied into your project, and the zip is left alone. An unpacked folder works the same way. On a machine with no internet, give it the osal zip as well, `libnima D:/Downloads/ws28xx-main.zip D:/Downloads/osal-main.zip`, so it does not try to fetch osal. [libNIMA's README](https://github.com/nimaltd/libNIMA#using-it) has every option, and how to install on a machine with no internet at all.
 
 ### Updating, and pinning a version
 
-Run the same command again. Every file is replaced, and your settings in `ws28xx_config.h` are kept: whatever is between `USER CODE BEGIN WS28XX_CONFIGURATION` and `USER CODE END WS28XX_CONFIGURATION`. Anything you changed outside those lines is saved to a `.bak` file first.
+Run the same command again. Every file is replaced, and your settings in `ws28xx_config.h` are kept: whatever is between `USER CODE BEGIN WS28XX_CONFIGURATION` and `USER CODE END WS28XX_CONFIGURATION`. Anything you changed outside those lines is saved to a `.bak` file first. osal is updated only when ws28xx needs a newer one, and your `osal_config.h` is kept the same way.
 
 By default you get the newest code on `main`. To hold a project on one version, add `--ref` with a commit:
 
@@ -74,12 +77,14 @@ libnima nimaltd/ws28xx --ref b9f77a8
 
 1. Copy `src/ws28xx.h`, `src/ws28xx_config.h` and `src/ws28xx_version.h` into your project's `Core/Inc`
 2. Copy `src/ws28xx.c` into your project's `Core/Src`
+3. Copy every header in the `src` folder of [osal](https://github.com/nimaltd/osal) into `Core/Inc`
 
 ### Or add the whole repository to a CMake build
 
 If you keep this repository as a submodule rather than installing it:
 
 ```cmake
+add_subdirectory(osal)     # ws28xx needs it, and links it for you
 add_subdirectory(ws28xx)
 target_link_libraries(${CMAKE_PROJECT_NAME} nimaltd::ws28xx)
 ```
@@ -201,11 +206,33 @@ With the settings as they ship, a frame takes 30 us for each LED, 1.8 ms for 60 
 
 `ws28xx_show()` waits first, but only while the last frame and the reset after it are not over: up to 3 ms for a strip of 30 LEDs, and 1 ms more for each 33 after that. A loop that calls it as fast as it can sends 250 frames a second to 60 LEDs, much more than the eye can tell.
 
+A loop with more to do than the strip calls `ws28xx_show_nb()` in its place, which never waits. When the strip is ready it sends, just as `ws28xx_show()` would. When not, it returns `WS28XX_ERR_BUSY` at once, and the loop goes on to its other work and tries again on its next turn:
+
+```c
+while (1)
+{
+    read_buttons();                              /* the rest of the loop */
+    ws28xx_set(&strip, 0, colour_now());         /* the colours can change at any time */
+    if (ws28xx_show_nb(&strip) == WS28XX_ERR_NONE)
+    {
+        /* this frame went out, with the colours set last */
+    }
+}
+```
+
+`WS28XX_ERR_BUSY` is no error, only "not yet". Any other value is, as from `ws28xx_show()`.
+
 The reset is the low that makes the LEDs show what they got: at least `WS28XX_RESET_US`, 280 us as it ships, which is what the WS2812B of today, the WS2813 and the WS2815 want. The first WS2812 and the WS2811 take 50, and a short strip then shows more frames a second.
 
 ### With an RTOS
 
-Nothing in ws28xx waits on an RTOS, so it works with any, or none. A strip is for one thread at a time, or for the super loop. Not from an interrupt: `ws28xx_show()` counts on `HAL_GetTick()`.
+The RTOS setting lives in your `osal_config.h`, where every NimaLTD library that uses osal reads it: `OSAL_RTOS_NONE` for bare metal, `OSAL_RTOS_CMSIS_V1` or `OSAL_RTOS_CMSIS_V2` for FreeRTOS through that CMSIS-RTOS interface, the one CubeMX asked for, or `OSAL_RTOS_THREADX`.
+
+With an RTOS, `ws28xx_show()` sleeps a tick at a time while it waits, so every other thread runs. Bare metal it asks again at once, so the frame goes out the moment it may. `ws28xx_show_nb()` never waits either way.
+
+With an RTOS, call `ws28xx_init()` and the rest from a thread, once the RTOS has started. Not in `main()` before `osKernelStart()` or `MX_ThreadX_Init()`: `ws28xx_init()` waits for its first frames, and the RTOS cannot sleep yet.
+
+A strip is for one thread at a time, or for the super loop. Not from an interrupt: the wait counts on `HAL_GetTick()`.
 
 ### Several strips
 
@@ -225,7 +252,8 @@ Each has a `ws28xx_t`, its memory, and **a timer of its own**, and all take the 
 | `ws28xx_err_t ws28xx_set(ws28xx_t *handle, uint16_t index, uint32_t color)` | Give one LED a colour |
 | `ws28xx_err_t ws28xx_fill(ws28xx_t *handle, uint32_t color)` | Give every LED the same colour. 0 for all off |
 | `ws28xx_err_t ws28xx_brightness(ws28xx_t *handle, uint8_t level)` | 0 for off to 255 |
-| `ws28xx_err_t ws28xx_show(ws28xx_t *handle)` | Send the colours to the strip |
+| `ws28xx_err_t ws28xx_show(ws28xx_t *handle)` | Send the colours to the strip, once the last frame and its reset are over |
+| `ws28xx_err_t ws28xx_show_nb(ws28xx_t *handle)` | Send the colours if the strip is ready, and never wait |
 
 | Macro | What it is |
 |---|---|
@@ -240,6 +268,7 @@ Each has a `ws28xx_t`, its memory, and **a timer of its own**, and all take the 
 | `WS28XX_ERR_INVALID` | A handle that is not set up, an LED the strip has not, or from `ws28xx_init()`: a channel that is not 1 to 4, a clock under 8 MHz or too slow for the times in `ws28xx_config.h`, a channel with no DMA, or 0 or more than 2730 LEDs |
 | `WS28XX_ERR_HAL` | `HAL_TIM_PWM_Start_DMA()` refused, as when your code started the channel as well |
 | `WS28XX_ERR_DMA` | The last frame never ended: the DMA interrupt is off, or the DMA is circular |
+| `WS28XX_ERR_BUSY` | From `ws28xx_show_nb()` only: the last frame or its reset is not over yet. Try again later |
 
 A `NULL` pointer is a bug in the calling code, so it is not returned as an error: `assert_param()` stops at it, the way the HAL does. That needs **Enable Full Assert** in CubeMX (Project Manager, Code Generator), which defines `USE_FULL_ASSERT`. Turn it on while developing, and a `NULL` lands in `assert_failed()` with the file and line. Without it, nothing checks.
 
@@ -247,7 +276,7 @@ A `NULL` pointer is a bug in the calling code, so it is not returned as an error
 
 ## 🧪 Running the tests
 
-The tests run on your PC, not on hardware. They have a timer and a DMA of their own, which keep the time each frame takes and look at every bit that goes out: every order, the gamma and the brightness, the timer set for every clock from 0 to 1000 MHz against a model of its own, a frame started at any point of a ms, a DMA that never ends, and a frame that must not start before the last one and its reset are over. The suite is built once for each order and for other times, a slow WS2811 among them. You need cmake and any C compiler, nothing else: [Unity](https://github.com/ThrowTheSwitch/Unity) is vendored into `test/unity/`, so there is nothing to install.
+The tests run on your PC, not on hardware. They have a timer and a DMA of their own, which keep the time each frame takes and look at every bit that goes out: every order, the gamma and the brightness, the timer set for every clock from 0 to 1000 MHz against a model of its own, a frame started at any point of a ms, a DMA that never ends, a frame that must not start before the last one and its reset are over, and `ws28xx_show_nb()`, which must never wait. The wait is tested both as with an RTOS and as bare metal. The suite is built once for each order and for other times, a slow WS2811 among them. You need cmake and any C compiler, nothing else: [Unity](https://github.com/ThrowTheSwitch/Unity) is vendored into `test/unity/`, so there is nothing to install.
 
 One command does everything:
 
@@ -286,7 +315,7 @@ Version 3 is kept as the release [v3.0.1](https://github.com/nimaltd/ws28xx/rele
 | `WS28XX_PULSE_LENGTH_NS`, `_0_NS`, `_1_NS` | `WS28XX_BIT_NS`, `WS28XX_ZERO_NS` and `WS28XX_ONE_NS`, now 300 and 700 for every chip |
 | `WS28XX_ORDER` | `WS28XX_ORDER` in `ws28xx_config.h`, as before |
 | `WS28XX_GAMMA` | Always on, as it was by default |
-| `WS28XX_RTOS` | Gone. Nothing waits on an RTOS |
+| `WS28XX_RTOS` | `OSAL_RTOS` in `osal_config.h`, of [osal](https://github.com/nimaltd/osal), which libNIMA installs with ws28xx |
 | A `bool` from every function | A `ws28xx_err_t`, where 0 means done |
 
 In CubeMX, the timer and the DMA can stay as they were. The DMA's data widths, byte and half word, do on a 16 bit timer.

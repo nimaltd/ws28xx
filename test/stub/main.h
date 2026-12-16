@@ -40,6 +40,8 @@
 #define assert_param(expr)      ((expr) ? (void)0U : assert_failed((uint8_t *)__FILE__, __LINE__))
 
 /* The values the HAL has. */
+#define HAL_MAX_DELAY           0xFFFFFFFFU
+
 #define TIM_CR1_CEN             (0x1UL << 0U)
 #define TIM_EGR_UG              (0x1UL << 0U)
 
@@ -157,6 +159,12 @@ uint32_t HAL_GetTick(void);
 
 /*****************************************************************************************************/
 /**
+ * @brief Wait. osal calls it bare metal; ws28xx and its tests do not.
+ */
+void HAL_Delay(uint32_t Delay);
+
+/*****************************************************************************************************/
+/**
  * @brief Busy while a frame goes out, and ready after its interrupt.
  */
 HAL_DMA_StateTypeDef HAL_DMA_GetState(DMA_HandleTypeDef *hdma);
@@ -167,5 +175,29 @@ HAL_DMA_StateTypeDef HAL_DMA_GetState(DMA_HandleTypeDef *hdma);
  */
 HAL_StatusTypeDef HAL_TIM_PWM_Start_DMA(TIM_HandleTypeDef *htim, uint32_t Channel, const uint32_t *pData,
                                         uint16_t Length);
+
+/*****************************************************************************************************/
+/**
+ * @brief The exception running, 0 in thread mode. CMSIS core gives the real one; osal asks it.
+ */
+uint32_t __get_IPSR(void);
+
+/*****************************************************************************************************/
+/**
+ * @brief PRIMASK, 1 while every interrupt is masked. osal's critical section reads it.
+ */
+uint32_t __get_PRIMASK(void);
+
+/*****************************************************************************************************/
+/**
+ * @brief Set PRIMASK, as osal's critical section does on its way out.
+ */
+void __set_PRIMASK(uint32_t priMask);
+
+/*****************************************************************************************************/
+/**
+ * @brief Mask every interrupt, as osal's critical section does on its way in.
+ */
+void __disable_irq(void);
 
 #endif /* MAIN_H */

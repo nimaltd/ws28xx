@@ -25,6 +25,8 @@
 #include <stdbool.h>
 #include <string.h>
 
+#include "osal.h"
+
 /*
  * ****************************************************************************************************
  * Macros
@@ -96,7 +98,8 @@ static const uint8_t ws28xx_gamma[256] = {
 
 static uint32_t     ws28xx_counts(uint16_t mhz, uint32_t ns, uint32_t divide);
 static void         ws28xx_put(ws28xx_t *handle, uint16_t index, uint32_t color);
-static ws28xx_err_t ws28xx_wait(const ws28xx_t *handle);
+static ws28xx_err_t ws28xx_ready(const ws28xx_t *handle);
+static ws28xx_err_t ws28xx_start(ws28xx_t *handle, bool wait);
 static void         ws28xx_encode(ws28xx_t *handle);
 static ws28xx_err_t ws28xx_send(ws28xx_t *handle);
 
@@ -289,7 +292,8 @@ ws28xx_err_t ws28xx_brightness(ws28xx_t *handle, uint8_t level)
  *
  * It waits first, but only while the last frame and the reset after it are not
  * over. As ws28xx_config.h ships, that is up to 3 ms for a strip of 30 LEDs, and
- * 1 ms more for each 33 after that.
+ * 1 ms more for each 33 after that. With an RTOS it sleeps meanwhile, so every
+ * other thread runs: call it from a thread, once the RTOS has started.
  * Not from an interrupt, as the wait counts on HAL_GetTick().
  *
  * @param[in,out] handle  Handle from ws28xx_init().
@@ -297,21 +301,29 @@ ws28xx_err_t ws28xx_brightness(ws28xx_t *handle, uint8_t level)
  */
 ws28xx_err_t ws28xx_show(ws28xx_t *handle)
 {
-    ws28xx_err_t err = WS28XX_ERR_INVALID;
-
     assert_param(handle != NULL);
 
-    if (handle->htim != NULL)
-    {
-        err = ws28xx_wait(handle);
-        if (err == WS28XX_ERR_NONE)
-        {
-            ws28xx_encode(handle);
-            err = ws28xx_send(handle);
-        }
-    }
+    return ws28xx_start(handle, true);
+}
 
-    return err;
+/*****************************************************************************************************/
+/**
+ * @brief Send the colours to the strip if it is ready for them, and never wait.
+ *
+ * Ready is when the last frame and the reset after it are over. Then it sends
+ * like ws28xx_show(), and if not it returns WS28XX_ERR_BUSY at once. For a loop
+ * with more to do: call it again on the next turn, and the colours set
+ * meanwhile go out then.
+ *
+ * @param[in,out] handle  Handle from ws28xx_init().
+ * @return WS28XX_ERR_NONE when the frame went out, WS28XX_ERR_BUSY when it is
+ *         not time yet, or the WS28XX_ERR_ value that says what went wrong.
+ */
+ws28xx_err_t ws28xx_show_nb(ws28xx_t *handle)
+{
+    assert_param(handle != NULL);
+
+    return ws28xx_start(handle, false);
 }
 
 /*
@@ -354,38 +366,70 @@ static void ws28xx_put(ws28xx_t *handle, uint16_t index, uint32_t color)
 
 /*****************************************************************************************************/
 /**
- * @brief Wait until the last frame is out and the reset after it is over.
+ * @brief Ask once whether the last frame is out and the reset after it is over.
  *
  * The DMA says when it is done, from its interrupt. The time says when the
  * reset is over: the gap is the frame and the reset, and a whole ms more, as
  * HAL_GetTick() may count one just after the frame started.
  *
  * @param[in] handle  Handle from ws28xx_init().
- * @return WS28XX_ERR_NONE, or WS28XX_ERR_DMA for a DMA that never ended.
+ * @return WS28XX_ERR_NONE when a frame may go out, WS28XX_ERR_BUSY while not
+ *         yet, or WS28XX_ERR_DMA for a DMA that never ended.
  */
-static ws28xx_err_t ws28xx_wait(const ws28xx_t *handle)
+static ws28xx_err_t ws28xx_ready(const ws28xx_t *handle)
 {
-    ws28xx_err_t err = WS28XX_ERR_DMA;
+    ws28xx_err_t err     = WS28XX_ERR_BUSY;
+    uint32_t     elapsed = HAL_GetTick() - handle->start;
 
-    while (true)
+    if (HAL_DMA_GetState(handle->hdma) != HAL_DMA_STATE_READY)
     {
-        uint32_t elapsed = HAL_GetTick() - handle->start;
+        if (elapsed > (handle->gap * WS28XX_STUCK))
+        {
+            err = WS28XX_ERR_DMA;
+        }
+    }
+    else if (elapsed > handle->gap)
+    {
+        err = WS28XX_ERR_NONE;
+    }
+    else
+    {
+        /* The reset is not over yet. */
+    }
 
-        if (HAL_DMA_GetState(handle->hdma) != HAL_DMA_STATE_READY)
+    return err;
+}
+
+/*****************************************************************************************************/
+/**
+ * @brief Send the colours once the last frame and the reset after it are over.
+ *
+ * With wait it asks until they are, and pauses through osal between two
+ * questions: with an RTOS a tick's sleep, so every other thread runs, and
+ * without one none, so the frame goes out the moment it may. Without wait it
+ * asks once.
+ *
+ * @param[in,out] handle  Handle from ws28xx_init().
+ * @param[in]     wait    Wait for the last frame and the reset, or return at once.
+ * @return WS28XX_ERR_NONE, or the WS28XX_ERR_ value that says what went wrong.
+ */
+static ws28xx_err_t ws28xx_start(ws28xx_t *handle, bool wait)
+{
+    ws28xx_err_t err = WS28XX_ERR_INVALID;
+
+    if (handle->htim != NULL)
+    {
+        err = ws28xx_ready(handle);
+        while (wait && (err == WS28XX_ERR_BUSY))
         {
-            if (elapsed > (handle->gap * WS28XX_STUCK))
-            {
-                break;
-            }
+            osal_pause();
+            err = ws28xx_ready(handle);
         }
-        else if (elapsed > handle->gap)
+
+        if (err == WS28XX_ERR_NONE)
         {
-            err = WS28XX_ERR_NONE;
-            break;
-        }
-        else
-        {
-            /* The reset is not over yet. */
+            ws28xx_encode(handle);
+            err = ws28xx_send(handle);
         }
     }
 
