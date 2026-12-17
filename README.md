@@ -100,10 +100,12 @@ The target is INTERFACE, the same kind `libnima` writes: the sources compile as 
 | Strip | Goes to |
 |---|---|
 | GND | Ground, shared with the MCU |
-| 5 V, or 12 V for a WS2811 or WS2815 strip | Its own supply, strong enough for every LED at full white |
+| 5 V, or 12 V for a WS2811 or WS2815 strip, or 3.3 V to 5.3 V for a WS2812B V6 | Its own supply, strong enough for every LED at full white |
 | DIN | The pin of the timer channel, through a resistor of 330 ohm near the strip |
 
-A strip on 5 V wants 3.5 V for a high, and an STM32 gives 3.3 V. Most strips take it all the same. For one that does not, put a 74AHCT125 between, on 5 V.
+A strip on 5 V wants 3.5 V for a high, 0.7 of its supply, and an STM32 gives 3.3 V. Most strips take it all the same. For one that does not, put a 74AHCT125 between, on 5 V.
+
+The WS2812B V6 needs no level shifter. It takes a high from 0.55 of its supply, 2.75 V on 5 V, so the 3.3 V of an STM32 is well above it. It also runs on a 3.3 V supply with the same colours, and its DIN and DOUT can be swapped, so a strip of it can be fed from either end.
 
 In CubeMX, for one timer:
 
@@ -198,7 +200,7 @@ Brightness and colours go through a gamma curve, the way a screen shows them. An
 | `WS28XX_ONE_NS` | 700 | How long the line is high for a 1 |
 | `WS28XX_RESET_US` | 280 | The low after a frame that makes the LEDs show it, in us |
 
-The times as they ship suit every chip in the name: the high of a 0 is 250 to 380 ns in all of their datasheets, and the high of a 1 650 to 750 ns. A WS2811 wired for its slow speed takes 2500, 500 and 1200. Each time comes out to the nearest timer count, which is 125 ns or less, so within 63 ns. `ws28xx_init()` refuses a clock too slow to keep the three apart.
+The times as they ship suit every chip in the name: the high of a 0 is 250 to 380 ns in all of their datasheets, and the high of a 1 650 to 750 ns. The WS2812B V6 takes 220 to 380 ns and 580 ns to 1 us. A WS2811 wired for its slow speed takes 2500, 500 and 1200. Each time comes out to the nearest timer count, which is 125 ns or less, so within 63 ns. `ws28xx_init()` refuses a clock too slow to keep the three apart.
 
 ### How long it takes
 
@@ -336,7 +338,7 @@ The [changelog](CHANGELOG.md) lists what is fixed.
 
 **Red and green are the wrong way round.** `WS28XX_ORDER` in `ws28xx_config.h`: `WS28XX_ORDER_RGB` in place of `WS28XX_ORDER_GRB`, or the other way.
 
-**The first LED flickers, or shows nonsense.** Ground shared with the MCU, the 330 ohm resistor near the strip, and a level shifter for a strip that wants 3.5 V.
+**The first LED flickers, or shows nonsense.** Ground shared with the MCU, the 330 ohm resistor near the strip, and a level shifter for a strip that wants 3.5 V. A WS2812B V6 does not.
 
 **The far end of a long strip goes yellow or red.** The strip's own wires drop the voltage. Feed the supply in at both ends, or every 100 LEDs or so.
 
