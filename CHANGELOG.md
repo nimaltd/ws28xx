@@ -33,6 +33,7 @@ Written anew. The [README](README.md) lists every old call with its new one, und
 - The gamma curve is always on, as it was by default, and keeps a dim colour lit: 1
   to 21 went out as 0 before.
 - Errors are a `ws28xx_err_t`, not a `bool`.
+- Everything in a `ws28xx_t` is the library's own, and is in its member `priv` now.
 - The licence is Apache 2.0. It was GPL or commercial.
 
 ### Fixed

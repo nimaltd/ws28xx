@@ -121,21 +121,31 @@ typedef enum
 
 /*****************************************************************************************************/
 /**
+ * @brief What the library keeps for itself. Not yours to read or to change.
+ */
+typedef struct
+{
+    TIM_HandleTypeDef *htim;   /**< The timer. NULL until ws28xx_init() works.               */
+    DMA_HandleTypeDef *hdma;   /**< The DMA of its channel.                                  */
+    uint8_t           *pixel;  /**< Three bytes for each LED, in the order they go out.      */
+    uint8_t           *pulse;  /**< What the DMA puts in the compare register, one per bit.  */
+    uint32_t          channel; /**< TIM_CHANNEL_1 to TIM_CHANNEL_4.                          */
+    uint32_t          start;   /**< HAL_GetTick() when the last frame went out.              */
+    uint32_t          gap;     /**< The ms after it before the next may go: frame and reset. */
+    uint16_t          count;   /**< LEDs.                                                    */
+    uint8_t           zero;    /**< The high time of a 0, in timer counts.                   */
+    uint8_t           one;     /**< The high time of a 1.                                    */
+    uint8_t           level;   /**< The brightness, 0 to 255.                                */
+
+} ws28xx_priv_t;
+
+/*****************************************************************************************************/
+/**
  * @brief One strip. Declare one for each and hand it to ws28xx_init().
  */
 typedef struct
 {
-    TIM_HandleTypeDef *htim;    /**< The timer. NULL until ws28xx_init() works.               */
-    DMA_HandleTypeDef *hdma;    /**< The DMA of its channel.                                  */
-    uint8_t           *pixel;   /**< Three bytes for each LED, in the order they go out.      */
-    uint8_t           *pulse;   /**< What the DMA puts in the compare register, one per bit.  */
-    uint32_t          channel;  /**< TIM_CHANNEL_1 to TIM_CHANNEL_4.                          */
-    uint32_t          start;    /**< HAL_GetTick() when the last frame went out.              */
-    uint32_t          gap;      /**< The ms after it before the next may go: frame and reset. */
-    uint16_t          count;    /**< LEDs.                                                    */
-    uint8_t           zero;     /**< The high time of a 0, in timer counts.                   */
-    uint8_t           one;      /**< The high time of a 1.                                    */
-    uint8_t           level;    /**< The brightness, 0 to 255.                                */
+    ws28xx_priv_t priv; /**< The library's own. */
 
 } ws28xx_t;
 

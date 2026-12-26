@@ -142,7 +142,7 @@ ws28xx_err_t ws28xx_init(ws28xx_t *handle, TIM_HandleTypeDef *htim, uint16_t mhz
     assert_param(memory != NULL);
 
     /* No timer marks the handle as not set up, and every call refuses it. */
-    handle->htim = NULL;
+    handle->priv.htim = NULL;
 
     /* Runs once. A check that fails breaks out to the one return at the end. */
     do
@@ -165,8 +165,8 @@ ws28xx_err_t ws28xx_init(ws28xx_t *handle, TIM_HandleTypeDef *htim, uint16_t mhz
 
         /* CubeMX links the DMA of each channel at its place in hdma[]. Times that
            come out the same in whole counts could not be told apart. */
-        handle->hdma = htim->hdma[TIM_DMA_ID_CC1 + (channel / 4U)];
-        if ((handle->hdma == NULL) || (zero == 0U) || (one <= zero) || (one >= period))
+        handle->priv.hdma = htim->hdma[TIM_DMA_ID_CC1 + (channel / 4U)];
+        if ((handle->priv.hdma == NULL) || (zero == 0U) || (one <= zero) || (one >= period))
         {
             break;
         }
@@ -179,24 +179,24 @@ ws28xx_err_t ws28xx_init(ws28xx_t *handle, TIM_HandleTypeDef *htim, uint16_t mhz
         /* A frame lasts its bits and the reset after them, rounded up to whole ms.
            The bit as the timer makes it, which the whole counts leave up to 4 %
            off WS28XX_BIT_NS, and a long frame by more than the reset. */
-        bit_ns          = ((period * divide * 1000U) + (uint32_t)mhz - 1U) / (uint32_t)mhz;
-        slots           = ((uint32_t)count * WS28XX_BITS) + WS28XX_LEAD + WS28XX_TAIL;
-        handle->gap     = ((slots * bit_ns / 1000U) + WS28XX_RESET_US + 999U) / 1000U;
-        handle->channel = channel;
-        handle->count   = count;
-        handle->level   = 255U;
-        handle->zero    = (uint8_t)zero;
-        handle->one     = (uint8_t)one;
-        handle->pixel   = memory;
-        handle->pulse   = &memory[(uint32_t)count * 3U];
+        bit_ns               = ((period * divide * 1000U) + (uint32_t)mhz - 1U) / (uint32_t)mhz;
+        slots                = ((uint32_t)count * WS28XX_BITS) + WS28XX_LEAD + WS28XX_TAIL;
+        handle->priv.gap     = ((slots * bit_ns / 1000U) + WS28XX_RESET_US + 999U) / 1000U;
+        handle->priv.channel = channel;
+        handle->priv.count   = count;
+        handle->priv.level   = 255U;
+        handle->priv.zero    = (uint8_t)zero;
+        handle->priv.one     = (uint8_t)one;
+        handle->priv.pixel   = memory;
+        handle->priv.pulse   = &memory[(uint32_t)count * 3U];
         (void)memset(memory, 0, WS28XX_SIZE(count));
 
         /* A frame of zeros has no bit in it at all, and holds the line low. */
-        handle->htim = htim;
-        err          = ws28xx_send(handle);
+        handle->priv.htim = htim;
+        err               = ws28xx_send(handle);
         if (err != WS28XX_ERR_NONE)
         {
-            handle->htim = NULL;
+            handle->priv.htim = NULL;
             break;
         }
 
@@ -224,7 +224,7 @@ ws28xx_err_t ws28xx_set(ws28xx_t *handle, uint16_t index, uint32_t color)
 
     assert_param(handle != NULL);
 
-    if ((handle->htim != NULL) && (index < handle->count))
+    if ((handle->priv.htim != NULL) && (index < handle->priv.count))
     {
         ws28xx_put(handle, index, color);
         err = WS28XX_ERR_NONE;
@@ -247,9 +247,9 @@ ws28xx_err_t ws28xx_fill(ws28xx_t *handle, uint32_t color)
 
     assert_param(handle != NULL);
 
-    if (handle->htim != NULL)
+    if (handle->priv.htim != NULL)
     {
-        for (uint16_t index = 0U; index < handle->count; index++)
+        for (uint16_t index = 0U; index < handle->priv.count; index++)
         {
             ws28xx_put(handle, index, color);
         }
@@ -277,10 +277,10 @@ ws28xx_err_t ws28xx_brightness(ws28xx_t *handle, uint8_t level)
 
     assert_param(handle != NULL);
 
-    if (handle->htim != NULL)
+    if (handle->priv.htim != NULL)
     {
-        handle->level = level;
-        err           = WS28XX_ERR_NONE;
+        handle->priv.level = level;
+        err                = WS28XX_ERR_NONE;
     }
 
     return err;
@@ -356,7 +356,7 @@ static uint32_t ws28xx_counts(uint16_t mhz, uint32_t ns, uint32_t divide)
  */
 static void ws28xx_put(ws28xx_t *handle, uint16_t index, uint32_t color)
 {
-    uint8_t       *pixel = &handle->pixel[(uint32_t)index * 3U];
+    uint8_t       *pixel = &handle->priv.pixel[(uint32_t)index * 3U];
     const uint8_t *place = ws28xx_place[WS28XX_ORDER];
 
     pixel[place[0]] = (uint8_t)(color >> 16);
@@ -379,16 +379,16 @@ static void ws28xx_put(ws28xx_t *handle, uint16_t index, uint32_t color)
 static ws28xx_err_t ws28xx_ready(const ws28xx_t *handle)
 {
     ws28xx_err_t err     = WS28XX_ERR_BUSY;
-    uint32_t     elapsed = HAL_GetTick() - handle->start;
+    uint32_t     elapsed = HAL_GetTick() - handle->priv.start;
 
-    if (HAL_DMA_GetState(handle->hdma) != HAL_DMA_STATE_READY)
+    if (HAL_DMA_GetState(handle->priv.hdma) != HAL_DMA_STATE_READY)
     {
-        if (elapsed > (handle->gap * WS28XX_STUCK))
+        if (elapsed > (handle->priv.gap * WS28XX_STUCK))
         {
             err = WS28XX_ERR_DMA;
         }
     }
-    else if (elapsed > handle->gap)
+    else if (elapsed > handle->priv.gap)
     {
         err = WS28XX_ERR_NONE;
     }
@@ -417,7 +417,7 @@ static ws28xx_err_t ws28xx_start(ws28xx_t *handle, bool wait)
 {
     ws28xx_err_t err = WS28XX_ERR_INVALID;
 
-    if (handle->htim != NULL)
+    if (handle->priv.htim != NULL)
     {
         err = ws28xx_ready(handle);
         while (wait && (err == WS28XX_ERR_BUSY))
@@ -444,18 +444,18 @@ static ws28xx_err_t ws28xx_start(ws28xx_t *handle, bool wait)
  */
 static void ws28xx_encode(ws28xx_t *handle)
 {
-    uint8_t  *pulse = &handle->pulse[WS28XX_LEAD];
-    uint32_t bytes  = (uint32_t)handle->count * 3U;
-    uint32_t scale  = (uint32_t)handle->level + 1U;
+    uint8_t  *pulse = &handle->priv.pulse[WS28XX_LEAD];
+    uint32_t bytes  = (uint32_t)handle->priv.count * 3U;
+    uint32_t scale  = (uint32_t)handle->priv.level + 1U;
 
     for (uint32_t i = 0U; i < bytes; i++)
     {
         /* The brightness before the curve, so its steps look even too. */
-        uint8_t value = ws28xx_gamma[((uint32_t)handle->pixel[i] * scale) >> 8];
+        uint8_t value = ws28xx_gamma[((uint32_t)handle->priv.pixel[i] * scale) >> 8];
 
         for (uint8_t bit = 0x80U; bit != 0U; bit = (uint8_t)(bit >> 1))
         {
-            *pulse = ((value & bit) != 0U) ? handle->one : handle->zero;
+            *pulse = ((value & bit) != 0U) ? handle->priv.one : handle->priv.zero;
             pulse++;
         }
     }
@@ -471,17 +471,17 @@ static void ws28xx_encode(ws28xx_t *handle)
 static ws28xx_err_t ws28xx_send(ws28xx_t *handle)
 {
     ws28xx_err_t err   = WS28XX_ERR_HAL;
-    uint16_t     slots = (uint16_t)((handle->count * WS28XX_BITS) + WS28XX_LEAD + WS28XX_TAIL);
+    uint16_t     slots = (uint16_t)((handle->priv.count * WS28XX_BITS) + WS28XX_LEAD + WS28XX_TAIL);
 
     /* The counter stands still while the HAL sets the DMA up, and starts once all
        is ready. Running, an interrupt in the middle could let out a bit of the
        wrong length, issue #3 on GitHub. */
-    handle->htim->Instance->CR1 &= ~TIM_CR1_CEN;
-    handle->start = HAL_GetTick();
+    handle->priv.htim->Instance->CR1 &= ~TIM_CR1_CEN;
+    handle->priv.start = HAL_GetTick();
 
     /* The HAL wants the address as a uint32_t pointer. The DMA reads bytes. */
-    if (HAL_TIM_PWM_Start_DMA(handle->htim, handle->channel, (uint32_t *)handle->pulse, slots) ==
-        HAL_OK)
+    if (HAL_TIM_PWM_Start_DMA(handle->priv.htim, handle->priv.channel, (uint32_t *)handle->priv.pulse,
+                              slots) == HAL_OK)
     {
         err = WS28XX_ERR_NONE;
     }

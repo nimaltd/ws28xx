@@ -343,11 +343,11 @@ static uint8_t byte_sent(uint16_t led, uint8_t which)
     {
         uint8_t pulse = last_copy[at + i];
 
-        if ((pulse != strip.zero) && (pulse != strip.one))
+        if ((pulse != strip.priv.zero) && (pulse != strip.priv.one))
         {
             TEST_FAIL_MESSAGE("a bit that is neither a 0 nor a 1");
         }
-        value = (uint8_t)((value << 1) | ((pulse == strip.one) ? 1U : 0U));
+        value = (uint8_t)((value << 1) | ((pulse == strip.priv.one) ? 1U : 0U));
     }
 
     return value;
@@ -507,8 +507,8 @@ static void test_the_timer_for_every_clock(void)
         TEST_ASSERT_EQUAL_UINT32(t.divide - 1U, tim.PSC);
         TEST_ASSERT_EQUAL_UINT32(t.period - 1U, tim.ARR);
         TEST_ASSERT_EQUAL_UINT32(t.period - 1U, board.timer.Init.Period);
-        TEST_ASSERT_EQUAL_UINT8(t.zero, strip.zero);
-        TEST_ASSERT_EQUAL_UINT8(t.one, strip.one);
+        TEST_ASSERT_EQUAL_UINT8(t.zero, strip.priv.zero);
+        TEST_ASSERT_EQUAL_UINT8(t.one, strip.priv.one);
 
 #if SHIPPED_TIMES
         /* Every chip's datasheet: 0.25 to 0.38 us for a 0, 0.65 to 0.75 us for a 1,
@@ -532,7 +532,7 @@ static void test_the_timer_for_every_clock(void)
         TEST_ASSERT_EQUAL(WS28XX_ERR_NONE, ws28xx_show(&strip));
         for (uint32_t i = 2U; i < 26U; i++)
         {
-            TEST_ASSERT_EQUAL_UINT8(strip.one, last_copy[i]);
+            TEST_ASSERT_EQUAL_UINT8(strip.priv.one, last_copy[i]);
         }
         tearDown();
     }
@@ -852,7 +852,7 @@ static void test_show_nb_and_a_dma_that_never_ends(void)
     TEST_ASSERT_EQUAL(WS28XX_ERR_NONE, ws28xx_show_nb(&strip));
     irq_on = false;
     TEST_ASSERT_EQUAL(WS28XX_ERR_BUSY, ws28xx_show_nb(&strip));
-    now += (uint64_t)strip.gap * 4U * MS;
+    now += (uint64_t)strip.priv.gap * 4U * MS;
     TEST_ASSERT_EQUAL(WS28XX_ERR_BUSY, ws28xx_show_nb(&strip));
     now += 2U * MS;
     TEST_ASSERT_EQUAL(WS28XX_ERR_DMA, ws28xx_show_nb(&strip));
