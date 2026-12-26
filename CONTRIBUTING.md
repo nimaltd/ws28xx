@@ -25,7 +25,8 @@ from a logic analyser on the data line says more than anything else.
    python test/run_tests.py
    ```
 
-   There is one build, since ws28xx has no settings.
+   The suite is built once for each colour order, and for other times, so every
+   setting of `ws28xx_config.h` is tested.
 
 3. Match the existing code style. The short version: 4 spaces and no tabs, Allman
    braces, `snake_case`, every file scope name prefixed with `ws28xx_`, a Doxygen

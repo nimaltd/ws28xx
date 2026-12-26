@@ -22,7 +22,7 @@ target_compile_features(ws28xx PUBLIC c_std_11)
 add_library(unity STATIC unity/unity.c)
 target_include_directories(unity PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/unity)
 
-set(WS28XX_WARNINGS -Wall -Wextra -Wpedantic -Werror -Wundef)
+set(WS28XX_WARNINGS -Wall -Wextra -Wpedantic -Werror -Wundef -Wformat -Wformat-security)
 
 # The test file has a timer and a DMA of its own, which keep the time each frame
 # takes. With ws28xx_config.h exactly as it ships:
