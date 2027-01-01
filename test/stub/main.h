@@ -69,6 +69,9 @@
 #define DMA_DEST_DATAWIDTH_BYTE     0x00000000U
 #define DMA_DEST_DATAWIDTH_HALFWORD (0x1UL << 16U)
 #define DMA_DEST_DATAWIDTH_WORD     (0x2UL << 16U)
+#define DMA_SINC_FIXED              0x00000000U
+#define DMA_SINC_INCREMENTED        (0x1UL << 3U)
+#define DMA_MEMORY_TO_PERIPH        (0x1UL << 10U)
 #else
 #define DMA_PDATAALIGN_BYTE         0x00000000U
 #define DMA_PDATAALIGN_HALFWORD     (0x1UL << 8U)
@@ -76,7 +79,11 @@
 #define DMA_MDATAALIGN_BYTE         0x00000000U
 #define DMA_MDATAALIGN_HALFWORD     (0x1UL << 10U)
 #define DMA_MDATAALIGN_WORD         (0x2UL << 10U)
+#define DMA_MINC_DISABLE            0x00000000U
+#define DMA_MINC_ENABLE             (0x1UL << 7U)
+#define DMA_MEMORY_TO_PERIPH        (0x1UL << 4U)
 #endif
+#define DMA_PERIPH_TO_MEMORY        0x00000000U
 #if defined(STUB_FIFO)
 #define DMA_FIFOMODE_ENABLE         (0x1UL << 2U)
 #endif
@@ -141,12 +148,15 @@ typedef struct
  */
 typedef struct
 {
+    uint32_t Direction;           /**< To memory, or from it.       */
 #if defined(STUB_GPDMA)
-    uint32_t SrcDataWidth;        /**< The width it reads.  */
-    uint32_t DestDataWidth;       /**< The width it writes. */
+    uint32_t SrcInc;              /**< The address in memory moves. */
+    uint32_t SrcDataWidth;        /**< The width it reads.          */
+    uint32_t DestDataWidth;       /**< The width it writes.         */
 #else
-    uint32_t PeriphDataAlignment; /**< The width it writes. */
-    uint32_t MemDataAlignment;    /**< The width it reads.  */
+    uint32_t MemInc;              /**< The address in memory moves. */
+    uint32_t PeriphDataAlignment; /**< The width it writes.         */
+    uint32_t MemDataAlignment;    /**< The width it reads.          */
 #endif
 
 } DMA_InitTypeDef;

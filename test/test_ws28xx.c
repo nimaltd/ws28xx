@@ -210,7 +210,7 @@ static uint16_t taken(const uint8_t *data, uint32_t i)
 
 /*****************************************************************************************************/
 /**
- * @brief Set the widths of a DMA, in bytes.
+ * @brief Set a DMA up right but for its widths, which are given in bytes.
  */
 static void dma_widths(DMA_HandleTypeDef *hdma, uint32_t reads, uint32_t writes)
 {
@@ -221,6 +221,8 @@ static void dma_widths(DMA_HandleTypeDef *hdma, uint32_t reads, uint32_t writes)
                                      [4] = DMA_DEST_DATAWIDTH_WORD };
 
     hdma->Mode               = DMA_NORMAL;
+    hdma->Init.Direction     = DMA_MEMORY_TO_PERIPH;
+    hdma->Init.SrcInc        = DMA_SINC_INCREMENTED;
     hdma->Init.SrcDataWidth  = from[reads];
     hdma->Init.DestDataWidth = to[writes];
 #else
@@ -229,6 +231,8 @@ static void dma_widths(DMA_HandleTypeDef *hdma, uint32_t reads, uint32_t writes)
     static const uint32_t to[]   = { [1] = DMA_PDATAALIGN_BYTE, [2] = DMA_PDATAALIGN_HALFWORD,
                                      [4] = DMA_PDATAALIGN_WORD };
 
+    hdma->Init.Direction           = DMA_MEMORY_TO_PERIPH;
+    hdma->Init.MemInc              = DMA_MINC_ENABLE;
     hdma->Init.MemDataAlignment    = from[reads];
     hdma->Init.PeriphDataAlignment = to[writes];
 #endif
@@ -1029,7 +1033,7 @@ static void test_memory_at_any_address(void)
 }
 
 /*****************************************************************************************************/
-static void test_the_widths_of_the_dma(void)
+static void test_the_setup_of_the_dma(void)
 {
     for (uint32_t i = 0U; i < 18U; i++)
     {
@@ -1051,12 +1055,24 @@ static void test_the_widths_of_the_dma(void)
         TEST_ASSERT_EQUAL_UINT32(ok ? 0U : 3U, tim.PSC);
     }
 
+    /* The direction CubeMX starts with. */
+    setUp();
+    dma[0].Init.Direction = DMA_PERIPH_TO_MEMORY;
+    TEST_ASSERT_EQUAL(WS28XX_ERR_INVALID, init(COUNT));
+
+    /* An address that stands still, which would send the first value for ever. */
+    setUp();
 #if defined(STUB_GPDMA)
+    dma[0].Init.SrcInc = DMA_SINC_FIXED;
+    TEST_ASSERT_EQUAL(WS28XX_ERR_INVALID, init(COUNT));
+
     /* A linked list goes round, or has its widths elsewhere. */
     setUp();
     dma[0].Mode = DMA_LINKEDLIST_CIRCULAR;
-    TEST_ASSERT_EQUAL(WS28XX_ERR_INVALID, init(COUNT));
+#else
+    dma[0].Init.MemInc = DMA_MINC_DISABLE;
 #endif
+    TEST_ASSERT_EQUAL(WS28XX_ERR_INVALID, init(COUNT));
 }
 
 /*****************************************************************************************************/
@@ -1149,7 +1165,7 @@ int main(void)
     RUN_TEST(test_the_counter_stands_still_for_the_start);
     RUN_TEST(test_the_memory_ws28xx_size_gives_is_enough);
     RUN_TEST(test_memory_at_any_address);
-    RUN_TEST(test_the_widths_of_the_dma);
+    RUN_TEST(test_the_setup_of_the_dma);
     RUN_TEST(test_the_colour_macros);
     RUN_TEST(test_a_null_is_stopped);
 

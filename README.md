@@ -113,7 +113,7 @@ In CubeMX, for one timer:
 2. **Parameter Settings**: Counter Mode Up, PWM mode 1, Pulse 0. The Prescaler and the Counter Period can stay as they are: `ws28xx_init()` sets them
 3. **DMA Settings**: **Add** the request of that channel, `TIMx_CHy`. Direction **Memory To Peripheral**, Mode **Normal**, **Increment Address** for the memory only, Data Width **Byte** for the memory and **Word** for the peripheral
 4. On an F2, F4, F7 or H7: Data Width **Half Word** for both, and any timer but TIM2 and TIM5. **Use Fifo** stays off
-5. On an H5, H7RS, N6, U3, U5 or WBA, which have a GPDMA: a channel with the request `TIMx_CHy` in **Standard Request Mode**, Direction Memory To Peripheral, only the source address incremented, source **Byte** and destination **Word**. Both widths start at Byte: change the second
+5. On an H5, H7RS, N6, U3, U5 or WBA, which have a GPDMA: a channel with the request `TIMx_CHy` in **Standard Request Mode**, Direction **Memory To Peripheral**, only the source address incremented, source **Byte** and destination **Word**. CubeMX starts with the other direction, no increment and Byte for both: change them
 6. **NVIC**: the DMA interrupt is on, CubeMX does it by itself. Leave it on: a frame ends there
 
 Then `ws28xx_init()` wants the timer's clock in MHz. It is in CubeMX's Clock Configuration, as "APB1 Timer clocks" or "APB2 Timer clocks", whichever bus your timer is on: the datasheet's block diagram says which. On most families TIM1, TIM8 and TIM15 to TIM17 are on APB2, and TIM2 to TIM7 on APB1. A family with one APB, such as the F0, G0 or C0, has one number for every timer.
@@ -124,7 +124,7 @@ The peripheral is **Word** so that a 32 bit timer, such as TIM2 or TIM5, gets th
 
 The DMA of an F2, F4, F7 or H7 is another kind. It does not widen a byte: its FIFO puts four of them into one word, and the timer gets nonsense. So there both widths are the same, a half word, and the library keeps two bytes for each bit in place of one. That leaves out their 32 bit timers, TIM2 and TIM5.
 
-`ws28xx_init()` checks the widths, and returns `WS28XX_ERR_INVALID` when they do not fit.
+`ws28xx_init()` checks the direction, the increment and the widths, and returns `WS28XX_ERR_INVALID` when one does not fit.
 
 On an F7 or H7 with the data cache on, the DMA and the CPU can see different copies of the memory. Keep the strip's memory where the cache does not reach, or turn the cache off. On an H7, DMA1 and DMA2 cannot reach the DTCM RAM at `0x20000000`, so keep it in AXI SRAM at `0x24000000` or higher.
 
@@ -272,7 +272,7 @@ Each has a `ws28xx_t`, its memory, and **a timer of its own**, and all take the 
 | Error | Means |
 |---|---|
 | `WS28XX_ERR_NONE` | Done |
-| `WS28XX_ERR_INVALID` | A handle that is not set up, an LED the strip has not, or from `ws28xx_init()`: a channel that is not 1 to 4, a clock under 8 MHz or too slow for the times in `ws28xx_config.h`, a channel with no DMA or with the wrong Data Width, TIM2 or TIM5 on an F2, F4, F7 or H7, or 0 or more than 2730 LEDs |
+| `WS28XX_ERR_INVALID` | A handle that is not set up, an LED the strip has not, or from `ws28xx_init()`: a channel that is not 1 to 4, a clock under 8 MHz or too slow for the times in `ws28xx_config.h`, a channel with no DMA or with the wrong Direction, Increment Address or Data Width, TIM2 or TIM5 on an F2, F4, F7 or H7, or 0 or more than 2730 LEDs |
 | `WS28XX_ERR_HAL` | `HAL_TIM_PWM_Start_DMA()` refused, as when your code started the channel as well |
 | `WS28XX_ERR_DMA` | The last frame never ended: the DMA interrupt is off, or the DMA is circular |
 | `WS28XX_ERR_BUSY` | From `ws28xx_show_nb()` only: the last frame or its reset is not over yet. Try again later |
@@ -333,7 +333,7 @@ The [changelog](CHANGELOG.md) lists what is fixed.
 
 ## 🛠️ Troubleshooting
 
-**`WS28XX_ERR_INVALID` from `ws28xx_init()`.** Most likely the channel has no DMA or a wrong Data Width, so look at DMA Settings in CubeMX: byte for the memory and word for the peripheral, or half word for both on an F2, F4, F7 or H7, where TIM2 and TIM5 do not work. Then at the clock: the timer's own, in MHz, not the CPU's.
+**`WS28XX_ERR_INVALID` from `ws28xx_init()`.** Most likely the channel has no DMA or a wrong one, so look at DMA Settings in CubeMX. The direction is Memory To Peripheral, and CubeMX starts with the other one. The address in memory is incremented. The widths are byte for the memory and word for the peripheral, or half word for both on an F2, F4, F7 or H7, where TIM2 and TIM5 do not work. Then at the clock: the timer's own, in MHz, not the CPU's.
 
 **`WS28XX_ERR_DMA`.** The DMA interrupt is off in NVIC, or the DMA's Mode is Circular. It has to be Normal.
 

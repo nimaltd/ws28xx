@@ -376,15 +376,21 @@ static bool ws28xx_dma_ok(const DMA_HandleTypeDef *hdma, bool wide)
     {
 #if defined(DMA_CBR1_BNDT)
         /* The widths of a GPDMA with a linked list are not in Init, and a frame needs none. */
-        ok = (hdma->Mode == DMA_NORMAL) && (hdma->Init.SrcDataWidth == DMA_SRC_DATAWIDTH_BYTE) &&
+        ok = (hdma->Mode == DMA_NORMAL) && (hdma->Init.Direction == DMA_MEMORY_TO_PERIPH) &&
+             (hdma->Init.SrcInc == DMA_SINC_INCREMENTED) &&
+             (hdma->Init.SrcDataWidth == DMA_SRC_DATAWIDTH_BYTE) &&
              ((hdma->Init.DestDataWidth == DMA_DEST_DATAWIDTH_WORD) ||
               (!wide && (hdma->Init.DestDataWidth == DMA_DEST_DATAWIDTH_HALFWORD)));
 #elif defined(DMA_FIFOMODE_ENABLE)
         /* This one moves a value as it is only when both widths are the same. */
-        ok = !wide && (hdma->Init.PeriphDataAlignment == DMA_PDATAALIGN_HALFWORD) &&
+        ok = !wide && (hdma->Init.Direction == DMA_MEMORY_TO_PERIPH) &&
+             (hdma->Init.MemInc == DMA_MINC_ENABLE) &&
+             (hdma->Init.PeriphDataAlignment == DMA_PDATAALIGN_HALFWORD) &&
              (hdma->Init.MemDataAlignment == DMA_MDATAALIGN_HALFWORD);
 #else
-        ok = (hdma->Init.MemDataAlignment == DMA_MDATAALIGN_BYTE) &&
+        ok = (hdma->Init.Direction == DMA_MEMORY_TO_PERIPH) &&
+             (hdma->Init.MemInc == DMA_MINC_ENABLE) &&
+             (hdma->Init.MemDataAlignment == DMA_MDATAALIGN_BYTE) &&
              ((hdma->Init.PeriphDataAlignment == DMA_PDATAALIGN_WORD) ||
               (!wide && (hdma->Init.PeriphDataAlignment == DMA_PDATAALIGN_HALFWORD)));
 #endif
