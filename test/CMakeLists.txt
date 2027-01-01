@@ -69,6 +69,11 @@ set(WS28XX_TIMES
     WS28XX_ONE_NS=700U
     WS28XX_RESET_US=280U)
 
+# The other two kinds of DMA: the one with a FIFO of the F2, F4, F7 and H7, which takes
+# a half word for each bit, and the GPDMA of the H5, U5 and H7RS.
+ws28xx_suite(fifo WS28XX_ORDER=WS28XX_ORDER_GRB ${WS28XX_TIMES} STUB_FIFO)
+ws28xx_suite(gpdma WS28XX_ORDER=WS28XX_ORDER_GRB ${WS28XX_TIMES} STUB_GPDMA)
+
 # Every other order.
 foreach(order RGB BRG BGR RBG GBR)
     string(TOLOWER ${order} lower)

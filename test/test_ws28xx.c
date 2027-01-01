@@ -62,6 +62,13 @@
 /* More HAL_GetTick() than this is a hang: 10 s of time in the model. */
 #define TICK_CALLS_MAX      10000000UL
 
+/* The bytes the DMA of this build reads for each compare value. */
+#if defined(STUB_FIFO)
+#define DMA_BYTES           2U
+#else
+#define DMA_BYTES           1U
+#endif
+
 /* Every call that takes a pointer, each tried with a NULL. */
 #define NULL_CALLS          8
 
@@ -133,12 +140,14 @@ static HAL_StatusTypeDef start_result;
 static frame_t           frame[FRAMES];
 static uint32_t          frames;
 static frame_t           last;
-static uint8_t           last_copy[65535];
+static uint16_t          last_copy[65535];
 static uint32_t          overlaps;
 static uint32_t          counter_running;
 static uint32_t          not_loaded;
 static uint64_t          shortest_reset;
 static DMA_HandleTypeDef *asked;
+
+bool                     stub_tim_32b;
 
 static jmp_buf           assert_jump;
 static bool              assert_expected;
@@ -188,6 +197,45 @@ HAL_DMA_StateTypeDef HAL_DMA_GetState(DMA_HandleTypeDef *hdma)
 
 /*****************************************************************************************************/
 /**
+ * @brief One compare value, as the DMA of this build hands it to the timer.
+ */
+static uint16_t taken(const uint8_t *data, uint32_t i)
+{
+#if defined(STUB_FIFO)
+    return (uint16_t)(data[2U * i] | ((uint32_t)data[(2U * i) + 1U] << 8));
+#else
+    return data[i];
+#endif
+}
+
+/*****************************************************************************************************/
+/**
+ * @brief Set the widths of a DMA, in bytes.
+ */
+static void dma_widths(DMA_HandleTypeDef *hdma, uint32_t reads, uint32_t writes)
+{
+#if defined(STUB_GPDMA)
+    static const uint32_t from[] = { [1] = DMA_SRC_DATAWIDTH_BYTE, [2] = DMA_SRC_DATAWIDTH_HALFWORD,
+                                     [4] = DMA_SRC_DATAWIDTH_WORD };
+    static const uint32_t to[]   = { [1] = DMA_DEST_DATAWIDTH_BYTE, [2] = DMA_DEST_DATAWIDTH_HALFWORD,
+                                     [4] = DMA_DEST_DATAWIDTH_WORD };
+
+    hdma->Mode               = DMA_NORMAL;
+    hdma->Init.SrcDataWidth  = from[reads];
+    hdma->Init.DestDataWidth = to[writes];
+#else
+    static const uint32_t from[] = { [1] = DMA_MDATAALIGN_BYTE, [2] = DMA_MDATAALIGN_HALFWORD,
+                                     [4] = DMA_MDATAALIGN_WORD };
+    static const uint32_t to[]   = { [1] = DMA_PDATAALIGN_BYTE, [2] = DMA_PDATAALIGN_HALFWORD,
+                                     [4] = DMA_PDATAALIGN_WORD };
+
+    hdma->Init.MemDataAlignment    = from[reads];
+    hdma->Init.PeriphDataAlignment = to[writes];
+#endif
+}
+
+/*****************************************************************************************************/
+/**
  * @brief The time n bits take, in ns, at the clock and with the timer as it is set.
  */
 static uint64_t bits_ns(uint64_t n)
@@ -206,6 +254,7 @@ HAL_StatusTypeDef HAL_TIM_PWM_Start_DMA(TIM_HandleTypeDef *htim_, uint32_t Chann
     HAL_StatusTypeDef ret = start_result;
 
     TEST_ASSERT_EQUAL_PTR(&board.timer, htim_);
+    TEST_ASSERT_EQUAL_UINT32_MESSAGE(0U, (uint32_t)((uintptr_t)data % DMA_BYTES), "an odd address");
 
     if (HAL_DMA_GetState(board.timer.hdma[TIM_DMA_ID_CC1 + (Channel / 4U)]) != HAL_DMA_STATE_READY)
     {
@@ -227,7 +276,8 @@ HAL_StatusTypeDef HAL_TIM_PWM_Start_DMA(TIM_HandleTypeDef *htim_, uint32_t Chann
 
         for (uint32_t i = 0U; i < Length; i++)
         {
-            if (data[i] != 0U)
+            last_copy[i] = taken(data, i);
+            if (last_copy[i] != 0U)
             {
                 first = (first == Length) ? i : first;
                 after = i + 1U;
@@ -257,7 +307,6 @@ HAL_StatusTypeDef HAL_TIM_PWM_Start_DMA(TIM_HandleTypeDef *htim_, uint32_t Chann
         }
         frames++;
         last = f;
-        memcpy(last_copy, data, Length);
         tim.CR1 |= TIM_CR1_CEN;
     }
     else
@@ -341,7 +390,7 @@ static uint8_t byte_sent(uint16_t led, uint8_t which)
 
     for (uint32_t i = 0U; i < 8U; i++)
     {
-        uint8_t pulse = last_copy[at + i];
+        uint16_t pulse = last_copy[at + i];
 
         if ((pulse != strip.priv.zero) && (pulse != strip.priv.one))
         {
@@ -379,10 +428,10 @@ static void check_led(uint16_t led, uint8_t red, uint8_t green, uint8_t blue)
  */
 static void check_ends(void)
 {
-    TEST_ASSERT_EQUAL_HEX8(0U, last_copy[0]);
-    TEST_ASSERT_EQUAL_HEX8(0U, last_copy[1]);
-    TEST_ASSERT_EQUAL_HEX8(0U, last_copy[last.length - 2U]);
-    TEST_ASSERT_EQUAL_HEX8(0U, last_copy[last.length - 1U]);
+    TEST_ASSERT_EQUAL_HEX16(0U, last_copy[0]);
+    TEST_ASSERT_EQUAL_HEX16(0U, last_copy[1]);
+    TEST_ASSERT_EQUAL_HEX16(0U, last_copy[last.length - 2U]);
+    TEST_ASSERT_EQUAL_HEX16(0U, last_copy[last.length - 1U]);
 }
 
 /*****************************************************************************************************/
@@ -429,8 +478,12 @@ void setUp(void)
     for (uint32_t i = 0U; i < 4U; i++)
     {
         board.timer.hdma[TIM_DMA_ID_CC1 + i] = &dma[i];
+
+        /* As the README says: half words on a DMA with a FIFO, a byte to a word on the others. */
+        dma_widths(&dma[i], DMA_BYTES, (DMA_BYTES == 2U) ? 2U : 4U);
     }
 
+    stub_tim_32b    = false;
     clock_mhz       = CLOCK_MHZ;
     now             = 1000U * MS;
     step            = 1000U;
@@ -532,7 +585,7 @@ static void test_the_timer_for_every_clock(void)
         TEST_ASSERT_EQUAL(WS28XX_ERR_NONE, ws28xx_show(&strip));
         for (uint32_t i = 2U; i < 26U; i++)
         {
-            TEST_ASSERT_EQUAL_UINT8(strip.priv.one, last_copy[i]);
+            TEST_ASSERT_EQUAL_UINT16(strip.priv.one, last_copy[i]);
         }
         tearDown();
     }
@@ -675,7 +728,10 @@ static void test_a_frame_going_out_keeps_what_it_has(void)
     TEST_ASSERT_EQUAL(WS28XX_ERR_NONE, ws28xx_set(&strip, 0U, 0x0000FFU));
     TEST_ASSERT_EQUAL(WS28XX_ERR_NONE, ws28xx_fill(&strip, 0x123456U));
     TEST_ASSERT_EQUAL(WS28XX_ERR_NONE, ws28xx_brightness(&strip, 3U));
-    TEST_ASSERT_EQUAL_HEX8_ARRAY(last_copy, last.data, last.length);
+    for (uint32_t i = 0U; i < last.length; i++)
+    {
+        TEST_ASSERT_EQUAL_HEX16(last_copy[i], taken(last.data, i));
+    }
 }
 
 /*****************************************************************************************************/
@@ -921,6 +977,7 @@ static void test_the_counter_stands_still_for_the_start(void)
 static void test_the_memory_ws28xx_size_gives_is_enough(void)
 {
     const uint16_t count[] = { 1U, COUNT, 500U, WS28XX_MAX };
+    const uint8_t  *end;
 
     for (uint32_t i = 0U; i < sizeof(count) / sizeof(count[0]); i++)
     {
@@ -930,13 +987,76 @@ static void test_the_memory_ws28xx_size_gives_is_enough(void)
         TEST_ASSERT_EQUAL(WS28XX_ERR_NONE, ws28xx_set(&strip, (uint16_t)(count[i] - 1U), 0xFFFFFFU));
         TEST_ASSERT_EQUAL(WS28XX_ERR_NONE, ws28xx_show(&strip));
 
-        /* What the DMA reads is the end of the memory. */
+        /* What the DMA reads is the end of the memory, to the byte or the half word. */
         TEST_ASSERT_EQUAL_UINT16(count[i] * 24U + 4U, last.length);
-        TEST_ASSERT_EQUAL_PTR(&memory[WS28XX_SIZE(count[i]) - last.length], last.data);
+        end = &last.data[last.length * DMA_BYTES];
+        TEST_ASSERT_TRUE(end <= &memory[WS28XX_SIZE(count[i])]);
+        TEST_ASSERT_TRUE((end + DMA_BYTES) > &memory[WS28XX_SIZE(count[i])]);
+        TEST_ASSERT_TRUE(last.data >= &memory[count[i] * 3U]);
         check_ends();
         check_guard(count[i]);
         tearDown();
     }
+}
+
+/*****************************************************************************************************/
+static void test_memory_at_any_address(void)
+{
+    /* Even and odd, with the bits after an even and an odd number of bytes. */
+    for (uint32_t i = 0U; i < 4U; i++)
+    {
+        uint8_t  *start = &memory[i % 2U];
+        uint16_t count  = (uint16_t)(COUNT + (i / 2U));
+
+        setUp();
+        memset(&start[WS28XX_SIZE(count)], GUARD_BYTE, GUARD - 1U);
+        TEST_ASSERT_EQUAL(WS28XX_ERR_NONE, ws28xx_init(&strip, &board.timer, CLOCK_MHZ, TIM_CHANNEL_1,
+                                                       start, count));
+        TEST_ASSERT_EQUAL(WS28XX_ERR_NONE, ws28xx_fill(&strip, 0xFF00FFU));
+        TEST_ASSERT_EQUAL(WS28XX_ERR_NONE, ws28xx_set(&strip, (uint16_t)(count - 1U), 0x00FF00U));
+        TEST_ASSERT_EQUAL(WS28XX_ERR_NONE, ws28xx_show(&strip));
+        TEST_ASSERT_EQUAL(WS28XX_ERR_NONE, ws28xx_show(&strip));
+        check_led(0U, 255U, 0U, 255U);
+        check_led((uint16_t)(count - 2U), 255U, 0U, 255U);
+        check_led((uint16_t)(count - 1U), 0U, 255U, 0U);
+        check_ends();
+        for (uint32_t k = 0U; k < (GUARD - 1U); k++)
+        {
+            TEST_ASSERT_EQUAL_HEX8(GUARD_BYTE, start[WS28XX_SIZE(count) + k]);
+        }
+        tearDown();
+    }
+}
+
+/*****************************************************************************************************/
+static void test_the_widths_of_the_dma(void)
+{
+    for (uint32_t i = 0U; i < 18U; i++)
+    {
+        uint32_t reads  = 1UL << (i % 3U);
+        uint32_t writes = 1UL << ((i / 3U) % 3U);
+        bool     ok;
+
+        setUp();
+        stub_tim_32b = (i >= 9U);
+        dma_widths(&dma[0], reads, writes);
+
+#if defined(STUB_FIFO)
+        ok = (reads == 2U) && (writes == 2U) && !stub_tim_32b;
+#else
+        ok = (reads == 1U) && ((writes == 4U) || ((writes == 2U) && !stub_tim_32b));
+#endif
+        TEST_ASSERT_EQUAL(ok ? WS28XX_ERR_NONE : WS28XX_ERR_INVALID, init(COUNT));
+        TEST_ASSERT_EQUAL_UINT32(ok ? 2U : 0U, frames);
+        TEST_ASSERT_EQUAL_UINT32(ok ? 0U : 3U, tim.PSC);
+    }
+
+#if defined(STUB_GPDMA)
+    /* A linked list goes round, or has its widths elsewhere. */
+    setUp();
+    dma[0].Mode = DMA_LINKEDLIST_CIRCULAR;
+    TEST_ASSERT_EQUAL(WS28XX_ERR_INVALID, init(COUNT));
+#endif
 }
 
 /*****************************************************************************************************/
@@ -1028,6 +1148,8 @@ int main(void)
     RUN_TEST(test_the_hal_refusing);
     RUN_TEST(test_the_counter_stands_still_for_the_start);
     RUN_TEST(test_the_memory_ws28xx_size_gives_is_enough);
+    RUN_TEST(test_memory_at_any_address);
+    RUN_TEST(test_the_widths_of_the_dma);
     RUN_TEST(test_the_colour_macros);
     RUN_TEST(test_a_null_is_stopped);
 

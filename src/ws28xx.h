@@ -41,8 +41,18 @@ extern "C"
  * ****************************************************************************************************
 */
 
-/** The memory a strip of count LEDs needs, in bytes: 27 for each LED and 4 more. */
-#define WS28XX_SIZE(count)      (((uint32_t)(count) * 27U) + 4U)
+/** The bytes each bit of an LED takes. The DMA of an F2, F4, F7 or H7, which has a FIFO,
+    puts bytes together where the others widen them, so there a bit is a half word. */
+#if defined(DMA_FIFOMODE_ENABLE)
+#define WS28XX_STEP             2U
+#else
+#define WS28XX_STEP             1U
+#endif
+
+/** The memory a strip of count LEDs needs, in bytes: 27 for each LED and 4 more, or 51 and
+    9 on an F2, F4, F7 or H7. One of the 9 is there to start the half words at an even place. */
+#define WS28XX_SIZE(count)                                                                            \
+    (((uint32_t)(count) * (3U + (24U * WS28XX_STEP))) + (5U * WS28XX_STEP) - 1U)
 
 /** The most LEDs one strip can have. A DMA transfer has at most 65535 steps. */
 #define WS28XX_MAX              2730U
@@ -112,7 +122,7 @@ extern "C"
 typedef enum
 {
     WS28XX_ERR_NONE    = 0, /**< Done.                                                          */
-    WS28XX_ERR_INVALID = 1, /**< No ws28xx_init(), a value out of range, or a channel with no DMA. */
+    WS28XX_ERR_INVALID = 1, /**< No ws28xx_init(), a value out of range, or a wrong DMA.    */
     WS28XX_ERR_HAL     = 2, /**< HAL_TIM_PWM_Start_DMA() refused.                               */
     WS28XX_ERR_DMA     = 3, /**< The last frame never ended: no DMA interrupt, or circular DMA. */
     WS28XX_ERR_BUSY    = 4, /**< From ws28xx_show_nb(): the last frame or its reset is not over. */

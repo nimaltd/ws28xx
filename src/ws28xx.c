@@ -48,6 +48,13 @@
    byte. A faster clock is divided by the prescaler until it fits. */
 #define WS28XX_HIGH_MAX         255U
 
+/* A timer with a 32 bit compare register. The HAL of an L0 cannot tell, as it has none. */
+#if defined(IS_TIM_32B_COUNTER_INSTANCE)
+#define WS28XX_TIMER_32B(timer) IS_TIM_32B_COUNTER_INSTANCE(timer)
+#else
+#define WS28XX_TIMER_32B(timer) false
+#endif
+
 /* A frame still going after this many of its gaps has stopped for good. */
 #define WS28XX_STUCK            4U
 
@@ -97,6 +104,7 @@ static const uint8_t ws28xx_gamma[256] = {
 */
 
 static uint32_t     ws28xx_counts(uint16_t mhz, uint32_t ns, uint32_t divide);
+static bool         ws28xx_dma_ok(const DMA_HandleTypeDef *hdma, bool wide);
 static void         ws28xx_put(ws28xx_t *handle, uint16_t index, uint32_t color);
 static ws28xx_err_t ws28xx_ready(const ws28xx_t *handle);
 static ws28xx_err_t ws28xx_start(ws28xx_t *handle, bool wait);
@@ -166,7 +174,8 @@ ws28xx_err_t ws28xx_init(ws28xx_t *handle, TIM_HandleTypeDef *htim, uint16_t mhz
         /* CubeMX links the DMA of each channel at its place in hdma[]. Times that
            come out the same in whole counts could not be told apart. */
         handle->priv.hdma = htim->hdma[TIM_DMA_ID_CC1 + (channel / 4U)];
-        if ((handle->priv.hdma == NULL) || (zero == 0U) || (one <= zero) || (one >= period))
+        if (!ws28xx_dma_ok(handle->priv.hdma, WS28XX_TIMER_32B(htim->Instance)) || (zero == 0U) ||
+            (one <= zero) || (one >= period))
         {
             break;
         }
@@ -189,6 +198,9 @@ ws28xx_err_t ws28xx_init(ws28xx_t *handle, TIM_HandleTypeDef *htim, uint16_t mhz
         handle->priv.one     = (uint8_t)one;
         handle->priv.pixel   = memory;
         handle->priv.pulse   = &memory[(uint32_t)count * 3U];
+
+        /* A DMA reads half words from an even address. */
+        handle->priv.pulse += (uintptr_t)handle->priv.pulse % WS28XX_STEP;
         (void)memset(memory, 0, WS28XX_SIZE(count));
 
         /* A frame of zeros has no bit in it at all, and holds the line low. */
@@ -348,6 +360,41 @@ static uint32_t ws28xx_counts(uint16_t mhz, uint32_t ns, uint32_t divide)
 
 /*****************************************************************************************************/
 /**
+ * @brief Say whether the DMA hands the timer each compare value as it is in memory.
+ *
+ * @param[in] hdma  The DMA CubeMX linked to the channel, or NULL.
+ * @param[in] wide  The timer has 32 bits.
+ * @return true when it does.
+ */
+static bool ws28xx_dma_ok(const DMA_HandleTypeDef *hdma, bool wide)
+{
+    bool ok = false;
+
+    /* A half word written to a 32 bit register lands in both halves of it, and a byte
+       in every one. So a 32 bit timer takes a word alone, and none takes a byte. */
+    if (hdma != NULL)
+    {
+#if defined(DMA_CBR1_BNDT)
+        /* The widths of a GPDMA with a linked list are not in Init, and a frame needs none. */
+        ok = (hdma->Mode == DMA_NORMAL) && (hdma->Init.SrcDataWidth == DMA_SRC_DATAWIDTH_BYTE) &&
+             ((hdma->Init.DestDataWidth == DMA_DEST_DATAWIDTH_WORD) ||
+              (!wide && (hdma->Init.DestDataWidth == DMA_DEST_DATAWIDTH_HALFWORD)));
+#elif defined(DMA_FIFOMODE_ENABLE)
+        /* This one moves a value as it is only when both widths are the same. */
+        ok = !wide && (hdma->Init.PeriphDataAlignment == DMA_PDATAALIGN_HALFWORD) &&
+             (hdma->Init.MemDataAlignment == DMA_MDATAALIGN_HALFWORD);
+#else
+        ok = (hdma->Init.MemDataAlignment == DMA_MDATAALIGN_BYTE) &&
+             ((hdma->Init.PeriphDataAlignment == DMA_PDATAALIGN_WORD) ||
+              (!wide && (hdma->Init.PeriphDataAlignment == DMA_PDATAALIGN_HALFWORD)));
+#endif
+    }
+
+    return ok;
+}
+
+/*****************************************************************************************************/
+/**
  * @brief Put a colour in the memory of one LED, in the order the strip takes it.
  *
  * @param[in,out] handle  Handle from ws28xx_init().
@@ -444,7 +491,7 @@ static ws28xx_err_t ws28xx_start(ws28xx_t *handle, bool wait)
  */
 static void ws28xx_encode(ws28xx_t *handle)
 {
-    uint8_t  *pulse = &handle->priv.pulse[WS28XX_LEAD];
+    uint8_t  *pulse = &handle->priv.pulse[WS28XX_LEAD * WS28XX_STEP];
     uint32_t bytes  = (uint32_t)handle->priv.count * 3U;
     uint32_t scale  = (uint32_t)handle->priv.level + 1U;
 
@@ -455,8 +502,9 @@ static void ws28xx_encode(ws28xx_t *handle)
 
         for (uint8_t bit = 0x80U; bit != 0U; bit = (uint8_t)(bit >> 1))
         {
+            /* Of a half word this is the low byte. The high one stays 0. */
             *pulse = ((value & bit) != 0U) ? handle->priv.one : handle->priv.zero;
-            pulse++;
+            pulse += WS28XX_STEP;
         }
     }
 }
@@ -479,7 +527,7 @@ static ws28xx_err_t ws28xx_send(ws28xx_t *handle)
     handle->priv.htim->Instance->CR1 &= ~TIM_CR1_CEN;
     handle->priv.start = HAL_GetTick();
 
-    /* The HAL wants the address as a uint32_t pointer. The DMA reads bytes. */
+    /* The HAL wants the address as a uint32_t pointer. The DMA reads bytes or half words. */
     if (HAL_TIM_PWM_Start_DMA(handle->priv.htim, handle->priv.channel, (uint32_t *)handle->priv.pulse,
                               slots) == HAL_OK)
     {

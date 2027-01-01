@@ -25,6 +25,8 @@
  * ****************************************************************************************************
 */
 
+#include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 
 /*
@@ -52,6 +54,32 @@
 #define TIM_CHANNEL_ALL         0x0000003CU
 
 #define TIM_DMA_ID_CC1          ((uint16_t)0x0001)
+
+/* TIM2 and TIM5 of most MCUs. The tests say whether theirs is one. */
+#define IS_TIM_32B_COUNTER_INSTANCE(INSTANCE) (((INSTANCE) != NULL) && stub_tim_32b)
+
+/* The three kinds of DMA the HAL has, and their widths. */
+#if defined(STUB_GPDMA)
+#define DMA_CBR1_BNDT               0xFFFFUL
+#define DMA_NORMAL                  0x00U
+#define DMA_LINKEDLIST_CIRCULAR     0x81U
+#define DMA_SRC_DATAWIDTH_BYTE      0x00000000U
+#define DMA_SRC_DATAWIDTH_HALFWORD  (0x1UL << 0U)
+#define DMA_SRC_DATAWIDTH_WORD      (0x2UL << 0U)
+#define DMA_DEST_DATAWIDTH_BYTE     0x00000000U
+#define DMA_DEST_DATAWIDTH_HALFWORD (0x1UL << 16U)
+#define DMA_DEST_DATAWIDTH_WORD     (0x2UL << 16U)
+#else
+#define DMA_PDATAALIGN_BYTE         0x00000000U
+#define DMA_PDATAALIGN_HALFWORD     (0x1UL << 8U)
+#define DMA_PDATAALIGN_WORD         (0x2UL << 8U)
+#define DMA_MDATAALIGN_BYTE         0x00000000U
+#define DMA_MDATAALIGN_HALFWORD     (0x1UL << 10U)
+#define DMA_MDATAALIGN_WORD         (0x2UL << 10U)
+#endif
+#if defined(STUB_FIFO)
+#define DMA_FIFOMODE_ENABLE         (0x1UL << 2U)
+#endif
 
 /* As the HAL has them: the period goes into the handle as well. */
 #define __HAL_TIM_SET_PRESCALER(__HANDLE__, __PRESC__) ((__HANDLE__)->Instance->PSC = (__PRESC__))
@@ -109,11 +137,30 @@ typedef struct
 
 /*****************************************************************************************************/
 /**
+ * @brief A DMA's setup, as far as the library looks.
+ */
+typedef struct
+{
+#if defined(STUB_GPDMA)
+    uint32_t SrcDataWidth;        /**< The width it reads.  */
+    uint32_t DestDataWidth;       /**< The width it writes. */
+#else
+    uint32_t PeriphDataAlignment; /**< The width it writes. */
+    uint32_t MemDataAlignment;    /**< The width it reads.  */
+#endif
+
+} DMA_InitTypeDef;
+
+/*****************************************************************************************************/
+/**
  * @brief A DMA. The tests know it by its address, and its state is in their model.
  */
 typedef struct
 {
-    uint32_t unused; /**< C wants a member. */
+    DMA_InitTypeDef Init; /**< Its setup.                */
+#if defined(STUB_GPDMA)
+    uint32_t        Mode; /**< Normal, or a linked list. */
+#endif
 
 } DMA_HandleTypeDef;
 
@@ -138,6 +185,15 @@ typedef struct
     DMA_HandleTypeDef    *hdma[7];  /**< The DMA linked to each of its requests. */
 
 } TIM_HandleTypeDef;
+
+/*
+ * ****************************************************************************************************
+ * Variables
+ * ****************************************************************************************************
+*/
+
+/* The timer of the test has 32 bits. */
+extern bool stub_tim_32b;
 
 /*
  * ****************************************************************************************************

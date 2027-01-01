@@ -21,7 +21,7 @@ One timer channel in PWM and its DMA send the bits, so the CPU is free while the
 - Every frame waits for the last one and the reset after it, so none is lost or cut short
 - Several strips, each with as many LEDs as it has, 1 to 2730
 - Five settings, in `ws28xx_config.h`: the colour order, the times of a bit in ns, and the reset. An update keeps them
-- Small: 1 KB of flash, and 27 bytes of RAM for each LED, in memory you give it
+- Small: 1 KB of flash, and 27 bytes of RAM for each LED, 51 on an F2, F4, F7 or H7, in memory you give it
 - Unit tested on every commit
 
 ---
@@ -112,14 +112,19 @@ In CubeMX, for one timer:
 1. **Clock Source**: Internal Clock. The channel wired to the strip: **PWM Generation CHx**
 2. **Parameter Settings**: Counter Mode Up, PWM mode 1, Pulse 0. The Prescaler and the Counter Period can stay as they are: `ws28xx_init()` sets them
 3. **DMA Settings**: **Add** the request of that channel, `TIMx_CHy`. Direction **Memory To Peripheral**, Mode **Normal**, **Increment Address** for the memory only, Data Width **Byte** for the memory and **Word** for the peripheral
-4. On an F2, F4, F7 or H7, tick **Use Fifo** there as well. Their DMA cannot turn bytes into words without it
-5. **NVIC**: the DMA interrupt is on, CubeMX does it by itself. Leave it on: a frame ends there
+4. On an F2, F4, F7 or H7: Data Width **Half Word** for both, and any timer but TIM2 and TIM5. **Use Fifo** stays off
+5. On an H5, H7RS, N6, U3, U5 or WBA, which have a GPDMA: a channel with the request `TIMx_CHy` in **Standard Request Mode**, Direction Memory To Peripheral, only the source address incremented, source **Byte** and destination **Word**. Both widths start at Byte: change the second
+6. **NVIC**: the DMA interrupt is on, CubeMX does it by itself. Leave it on: a frame ends there
 
 Then `ws28xx_init()` wants the timer's clock in MHz. It is in CubeMX's Clock Configuration, as "APB1 Timer clocks" or "APB2 Timer clocks", whichever bus your timer is on: the datasheet's block diagram says which. On most families TIM1, TIM8 and TIM15 to TIM17 are on APB2, and TIM2 to TIM7 on APB1. A family with one APB, such as the F0, G0 or C0, has one number for every timer.
 
 For TIM3 on an F401 at 84 MHz, APB1 Timer clocks is 84, and `ws28xx_init(&strip, &htim3, 84, TIM_CHANNEL_1, memory, 60)` sets the Prescaler to 0 and the Counter Period to 104: 105 counts of 11.9 ns make a bit of 1.25 us. A 0 is high for 25 counts, 298 ns, and a 1 for 59, 702 ns. Any clock from 8 MHz up will do. Over 364 MHz it divides the clock by the prescaler as well.
 
 The peripheral is **Word** so that a 32 bit timer, such as TIM2 or TIM5, gets the right value: a half word is written into both halves of a 32 bit register. A 16 bit timer takes a half word as well.
+
+The DMA of an F2, F4, F7 or H7 is another kind. It does not widen a byte: its FIFO puts four of them into one word, and the timer gets nonsense. So there both widths are the same, a half word, and the library keeps two bytes for each bit in place of one. That leaves out their 32 bit timers, TIM2 and TIM5.
+
+`ws28xx_init()` checks the widths, and returns `WS28XX_ERR_INVALID` when they do not fit.
 
 On an F7 or H7 with the data cache on, the DMA and the CPU can see different copies of the memory. Keep the strip's memory where the cache does not reach, or turn the cache off. On an H7, DMA1 and DMA2 cannot reach the DTCM RAM at `0x20000000`, so keep it in AXI SRAM at `0x24000000` or higher.
 
@@ -242,7 +247,7 @@ Each has a `ws28xx_t`, its memory, and **a timer of its own**, and all take the 
 
 ### Memory
 
-`WS28XX_SIZE(count)` bytes: 3 for each LED's colour, 24 for its bits as the timer takes them, and 4 more. 1624 bytes for 60 LEDs, 8104 for 300. The `ws28xx_t` is 36 bytes on top.
+`WS28XX_SIZE(count)` bytes: 3 for each LED's colour, 24 for its bits as the timer takes them, and 4 more. 1624 bytes for 60 LEDs, 8104 for 300. On an F2, F4, F7 or H7 the bits take 48, and 9 more: 3069 bytes for 60 LEDs, 15309 for 300. The `ws28xx_t` is 36 bytes on top.
 
 ---
 
@@ -267,7 +272,7 @@ Each has a `ws28xx_t`, its memory, and **a timer of its own**, and all take the 
 | Error | Means |
 |---|---|
 | `WS28XX_ERR_NONE` | Done |
-| `WS28XX_ERR_INVALID` | A handle that is not set up, an LED the strip has not, or from `ws28xx_init()`: a channel that is not 1 to 4, a clock under 8 MHz or too slow for the times in `ws28xx_config.h`, a channel with no DMA, or 0 or more than 2730 LEDs |
+| `WS28XX_ERR_INVALID` | A handle that is not set up, an LED the strip has not, or from `ws28xx_init()`: a channel that is not 1 to 4, a clock under 8 MHz or too slow for the times in `ws28xx_config.h`, a channel with no DMA or with the wrong Data Width, TIM2 or TIM5 on an F2, F4, F7 or H7, or 0 or more than 2730 LEDs |
 | `WS28XX_ERR_HAL` | `HAL_TIM_PWM_Start_DMA()` refused, as when your code started the channel as well |
 | `WS28XX_ERR_DMA` | The last frame never ended: the DMA interrupt is off, or the DMA is circular |
 | `WS28XX_ERR_BUSY` | From `ws28xx_show_nb()` only: the last frame or its reset is not over yet. Try again later |
@@ -320,7 +325,7 @@ Version 3 is kept as the release [v3.0.1](https://github.com/nimaltd/ws28xx/rele
 | `WS28XX_RTOS` | `OSAL_RTOS` in `osal_config.h`, of [osal](https://github.com/nimaltd/osal), which libNIMA installs with ws28xx |
 | A `bool` from every function | A `ws28xx_err_t`, where 0 means done |
 
-In CubeMX, the timer and the DMA can stay as they were. The DMA's data widths, byte and half word, do on a 16 bit timer.
+In CubeMX, the timer and the DMA can stay as they were. The DMA's data widths, byte and half word, do on a 16 bit timer. On an F2, F4, F7 or H7 both have to be half word now.
 
 The [changelog](CHANGELOG.md) lists what is fixed.
 
@@ -328,13 +333,13 @@ The [changelog](CHANGELOG.md) lists what is fixed.
 
 ## 🛠️ Troubleshooting
 
-**`WS28XX_ERR_INVALID` from `ws28xx_init()`.** Most likely the channel has no DMA, so look at DMA Settings in CubeMX. Then at the clock: the timer's own, in MHz, not the CPU's.
+**`WS28XX_ERR_INVALID` from `ws28xx_init()`.** Most likely the channel has no DMA or a wrong Data Width, so look at DMA Settings in CubeMX: byte for the memory and word for the peripheral, or half word for both on an F2, F4, F7 or H7, where TIM2 and TIM5 do not work. Then at the clock: the timer's own, in MHz, not the CPU's.
 
 **`WS28XX_ERR_DMA`.** The DMA interrupt is off in NVIC, or the DMA's Mode is Circular. It has to be Normal.
 
 **`WS28XX_ERR_HAL`.** Something else started the channel, such as a `HAL_TIM_PWM_Start()` in your code. ws28xx starts it itself.
 
-**No error, and nothing lights up, or every LED is white.** Look at the DMA's data widths, byte for the memory and word for the peripheral, and on an F2, F4, F7 or H7 at Use Fifo. Older CubeMX versions call `MX_DMA_Init()` after the timer's init, which leaves the DMA dead: move it up, before `MX_TIMx_Init()`.
+**No error, and nothing lights up, or every LED is white.** Older CubeMX versions call `MX_DMA_Init()` after the timer's init, which leaves the DMA dead: move it up, before `MX_TIMx_Init()`.
 
 **Red and green are the wrong way round.** `WS28XX_ORDER` in `ws28xx_config.h`: `WS28XX_ORDER_RGB` in place of `WS28XX_ORDER_GRB`, or the other way.
 
