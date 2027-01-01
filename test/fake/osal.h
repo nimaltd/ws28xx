@@ -13,7 +13,7 @@
  *
  * @note        This file exists only so the library can be tested on a PC. It
  *              is not part of the shipped library: a real build uses osal.h
- *              from nimaltd/osal. ws28xx calls osal_pause() alone, which the
+ *              from nimaltd/osal. ws28 calls osal_pause() alone, which the
  *              tests implement and keep count of: a sleep to the next tick, as
  *              an RTOS has it, or nothing at all, as bare metal has it.
  */

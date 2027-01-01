@@ -1,14 +1,14 @@
 # Read by libNIMA. See https://github.com/nimaltd/libNIMA
 #
-# The version is written here only. libNIMA makes src/ws28xx_version.h from it on
+# The version is written here only. libNIMA makes src/ws28_version.h from it on
 # every install. The copy in the repository is for those who use the code without
 # libNIMA, and --lint says when the two differ.
 
-name: ws28xx
+name: ws28
 version: 4.0.0
-version_header: src/ws28xx_version.h
+version_header: src/ws28_version.h
 description: WS2811, WS2812, WS2812B, WS2813, WS2815 and SK6812 LED strips, by timer PWM and DMA, on the STM32 HAL
-repository: https://github.com/nimaltd/ws28xx
+repository: https://github.com/nimaltd/ws28
 license: Apache-2.0
 
 # The projects it is installed into: STM32, made by CubeMX.
@@ -28,7 +28,7 @@ provides: []
 requires:
   libnima: 1.5.0       # the oldest libNIMA that reads this file
   libraries:
-    - nimaltd/osal >= 1.1.0   # osal_pause() for the wait in ws28xx_show(), bare metal or RTOS
+    - nimaltd/osal >= 1.1.0   # osal_pause() for the wait in ws28_show(), bare metal or RTOS
   peripherals:
     - type: tim
       count: 1
@@ -46,10 +46,10 @@ stm32:
 # just as it sits.
 
 headers:
-  - src/ws28xx.h
-  - src/ws28xx_config.h   # replaced on install, its USER CODE section kept
+  - src/ws28.h
+  - src/ws28_config.h   # replaced on install, its USER CODE section kept
 sources:
-  - src/ws28xx.c
+  - src/ws28.c
 
 # Copied as they are, alongside the code.
 extras:

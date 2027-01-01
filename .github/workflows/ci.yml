@@ -24,7 +24,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      # ws28xx waits through osal, so it is built here against the real one, from
+      # ws28 waits through osal, so it is built here against the real one, from
       # its default branch, which is also what libNIMA fetches.
       - name: Fetch osal
         uses: actions/checkout@v7
@@ -47,9 +47,9 @@ jobs:
           flags="-mthumb -std=c11 -Wall -Wextra -Wpedantic -Werror -Wundef -Os"
           include="-Itest/stub -Iosal/src -Iosal/test/stub"
           for cpu in cortex-m0 cortex-m0plus cortex-m4 cortex-m7 cortex-m33; do
-            arm-none-eabi-gcc -c src/ws28xx.c -o /tmp/ws28xx.o $include $flags -mcpu=$cpu
+            arm-none-eabi-gcc -c src/ws28.c -o /tmp/ws28.o $include $flags -mcpu=$cpu
           done
           for rtos in NONE CMSIS_V1 CMSIS_V2 THREADX; do
-            arm-none-eabi-gcc -c src/ws28xx.c -o /tmp/ws28xx_$rtos.o $include $flags -mcpu=cortex-m4 \
+            arm-none-eabi-gcc -c src/ws28.c -o /tmp/ws28_$rtos.o $include $flags -mcpu=cortex-m4 \
               -DOSAL_CONFIG_H -DOSAL_RTOS=OSAL_RTOS_$rtos
           done

@@ -1,6 +1,6 @@
 /**
- * @file        ws28xx_config.h
- * @brief       Build time configuration for the ws28xx library.
+ * @file        ws28_config.h
+ * @brief       Build time configuration for the ws28 library.
  *
  * @author      Nima Askari (NimaLTD)
  * @website     https://nimaltd.com
@@ -19,8 +19,8 @@
  *              is between them, so a setting you changed is never lost.
  */
 
-#ifndef WS28XX_CONFIG_H
-#define WS28XX_CONFIG_H
+#ifndef WS28_CONFIG_H
+#define WS28_CONFIG_H
 
 /*
  * ****************************************************************************************************
@@ -28,26 +28,26 @@
  * ****************************************************************************************************
 */
 
-/* USER CODE BEGIN WS28XX_CONFIGURATION */
+/* USER CODE BEGIN WS28_CONFIGURATION */
 
 /* The order the strips take red, green and blue in, the same for every strip:
-   WS28XX_ORDER_GRB for the WS2812, WS2812B, WS2813, WS2815 and SK6812, and
-   WS28XX_ORDER_RGB for most WS2811. BRG, BGR, RBG and GBR are there too. */
-#define WS28XX_ORDER            WS28XX_ORDER_GRB
+   WS28_ORDER_GRB for the WS2812, WS2812B, WS2813, WS2815 and SK6812, and
+   WS28_ORDER_RGB for most WS2811. BRG, BGR, RBG and GBR are there too. */
+#define WS28_ORDER              WS28_ORDER_GRB
 
 /* A bit, and how long the line is high in it for a 0 and for a 1, in ns. These
    suit every chip above: the high of a 0 is 250 to 380 ns in all of them, and
    the high of a 1 is 650 to 750 ns. A WS2811 wired for its slow speed takes
    2500, 500 and 1200. */
-#define WS28XX_BIT_NS           1250U
-#define WS28XX_ZERO_NS          300U
-#define WS28XX_ONE_NS           700U
+#define WS28_BIT_NS             1250U
+#define WS28_ZERO_NS            300U
+#define WS28_ONE_NS             700U
 
 /* The low after a frame that makes the LEDs take it, in us. 280 for the WS2812B
    of today, the WS2813 and the WS2815. The first WS2812 and the WS2811 take 50,
    which lets a short strip show more frames a second. */
-#define WS28XX_RESET_US         280U
+#define WS28_RESET_US           280U
 
-/* USER CODE END WS28XX_CONFIGURATION */
+/* USER CODE END WS28_CONFIGURATION */
 
-#endif /* WS28XX_CONFIG_H */
+#endif /* WS28_CONFIG_H */

@@ -1,5 +1,5 @@
 /**
- * @file        ws28xx.c
+ * @file        ws28.c
  * @brief       WS2811, WS2812, WS2812B, WS2813, WS2815 and SK6812 LED strips, by timer PWM and DMA.
  *
  * @author      Nima Askari (NimaLTD)
@@ -21,7 +21,7 @@
  * ****************************************************************************************************
 */
 
-#include "ws28xx.h"
+#include "ws28.h"
 #include <stdbool.h>
 #include <string.h>
 
@@ -36,27 +36,27 @@
 /* A frame is a compare value for each bit, with zeros before and after. A zero
    holds the line low for a whole bit, and the ones in front give the DMA time to
    catch up with the timer, as it starts. */
-#define WS28XX_BITS             24U
-#define WS28XX_LEAD             2U
-#define WS28XX_TAIL             2U
+#define WS28_BITS               24U
+#define WS28_LEAD               2U
+#define WS28_TAIL               2U
 
 /* The slowest timer clock: a count of 125 ns, so each time is within 63 ns of
-   what ws28xx_config.h asks, which the chips allow either way. */
-#define WS28XX_MHZ_MIN          8U
+   what ws28_config.h asks, which the chips allow either way. */
+#define WS28_MHZ_MIN            8U
 
 /* The most timer counts the high of a 1 may take, as the DMA hands the timer a
    byte. A faster clock is divided by the prescaler until it fits. */
-#define WS28XX_HIGH_MAX         255U
+#define WS28_HIGH_MAX           255U
 
 /* A timer with a 32 bit compare register. The HAL of an L0 cannot tell, as it has none. */
 #if defined(IS_TIM_32B_COUNTER_INSTANCE)
-#define WS28XX_TIMER_32B(timer) IS_TIM_32B_COUNTER_INSTANCE(timer)
+#define WS28_TIMER_32B(timer) IS_TIM_32B_COUNTER_INSTANCE(timer)
 #else
-#define WS28XX_TIMER_32B(timer) false
+#define WS28_TIMER_32B(timer) false
 #endif
 
 /* A frame still going after this many of its gaps has stopped for good. */
-#define WS28XX_STUCK            4U
+#define WS28_STUCK              4U
 
 /*
  * ****************************************************************************************************
@@ -65,20 +65,20 @@
 */
 
 /* Where red, green and blue go among the three bytes of an LED, for each order.
-   WS28XX_ORDER picks one row, at build time. */
-static const uint8_t ws28xx_place[][3] = {
-    [WS28XX_ORDER_GRB] = { 1U, 0U, 2U },
-    [WS28XX_ORDER_RGB] = { 0U, 1U, 2U },
-    [WS28XX_ORDER_BRG] = { 1U, 2U, 0U },
-    [WS28XX_ORDER_BGR] = { 2U, 1U, 0U },
-    [WS28XX_ORDER_RBG] = { 0U, 2U, 1U },
-    [WS28XX_ORDER_GBR] = { 2U, 0U, 1U },
+   WS28_ORDER picks one row, at build time. */
+static const uint8_t ws28_place[][3] = {
+    [WS28_ORDER_GRB] = { 1U, 0U, 2U },
+    [WS28_ORDER_RGB] = { 0U, 1U, 2U },
+    [WS28_ORDER_BRG] = { 1U, 2U, 0U },
+    [WS28_ORDER_BGR] = { 2U, 1U, 0U },
+    [WS28_ORDER_RBG] = { 0U, 2U, 1U },
+    [WS28_ORDER_GBR] = { 2U, 0U, 1U },
 };
 
 /* An LED gives light in step with its value, and the eye sees much more change at
    the low end. So 128 is made 55, which looks half as bright as 255. What is not
    0 stays at 1 or more, so a dim colour stays lit. */
-static const uint8_t ws28xx_gamma[256] = {
+static const uint8_t ws28_gamma[256] = {
       0U,   1U,   1U,   1U,   1U,   1U,   1U,   1U,   1U,   1U,   1U,   1U,   1U,   1U,   1U,   1U,
       1U,   1U,   1U,   1U,   1U,   1U,   1U,   1U,   1U,   1U,   1U,   1U,   1U,   2U,   2U,   2U,
       2U,   2U,   2U,   3U,   3U,   3U,   3U,   3U,   4U,   4U,   4U,   4U,   5U,   5U,   5U,   5U,
@@ -103,13 +103,13 @@ static const uint8_t ws28xx_gamma[256] = {
  * ****************************************************************************************************
 */
 
-static uint32_t     ws28xx_counts(uint16_t mhz, uint32_t ns, uint32_t divide);
-static bool         ws28xx_dma_ok(const DMA_HandleTypeDef *hdma, bool wide);
-static void         ws28xx_put(ws28xx_t *handle, uint16_t index, uint32_t color);
-static ws28xx_err_t ws28xx_ready(const ws28xx_t *handle);
-static ws28xx_err_t ws28xx_start(ws28xx_t *handle, bool wait);
-static void         ws28xx_encode(ws28xx_t *handle);
-static ws28xx_err_t ws28xx_send(ws28xx_t *handle);
+static uint32_t   ws28_counts(uint16_t mhz, uint32_t ns, uint32_t divide);
+static bool       ws28_dma_ok(const DMA_HandleTypeDef *hdma, bool wide);
+static void       ws28_put(ws28_t *handle, uint16_t index, uint32_t color);
+static ws28_err_t ws28_ready(const ws28_t *handle);
+static ws28_err_t ws28_start(ws28_t *handle, bool wait);
+static void       ws28_encode(ws28_t *handle);
+static ws28_err_t ws28_send(ws28_t *handle);
 
 /*
  * ****************************************************************************************************
@@ -123,27 +123,27 @@ static ws28xx_err_t ws28xx_send(ws28xx_t *handle);
  *
  * The timer runs in PWM mode and its channel has a DMA from memory to the timer,
  * see the README. Its prescaler and period are set here, from its clock, for a
- * bit of WS28XX_BIT_NS. The line is held low for the reset first, then a frame
+ * bit of WS28_BIT_NS. The line is held low for the reset first, then a frame
  * of black goes out, so it takes a few ms.
  *
  * @param[out] handle   Handle to set up.
  * @param[in]  htim     The timer, from CubeMX.
  * @param[in]  mhz      The timer's clock in MHz: APB1 or APB2 Timer clocks in CubeMX, by its bus.
  * @param[in]  channel  TIM_CHANNEL_1 to TIM_CHANNEL_4, the one wired to the strip.
- * @param[in]  memory   WS28XX_SIZE(count) bytes, kept for as long as the strip is used.
- * @param[in]  count    LEDs on the strip, 1 to WS28XX_MAX.
- * @return WS28XX_ERR_NONE, or the WS28XX_ERR_ value that says what went wrong.
+ * @param[in]  memory   WS28_SIZE(count) bytes, kept for as long as the strip is used.
+ * @param[in]  count    LEDs on the strip, 1 to WS28_MAX.
+ * @return WS28_ERR_NONE, or the WS28_ERR_ value that says what went wrong.
  */
-ws28xx_err_t ws28xx_init(ws28xx_t *handle, TIM_HandleTypeDef *htim, uint16_t mhz, uint32_t channel,
-                         uint8_t *memory, uint16_t count)
+ws28_err_t ws28_init(ws28_t *handle, TIM_HandleTypeDef *htim, uint16_t mhz, uint32_t channel,
+                     uint8_t *memory, uint16_t count)
 {
-    ws28xx_err_t err    = WS28XX_ERR_INVALID;
-    uint32_t     divide = 1U;
-    uint32_t     period;
-    uint32_t     zero;
-    uint32_t     one;
-    uint32_t     bit_ns;
-    uint32_t     slots;
+    ws28_err_t err    = WS28_ERR_INVALID;
+    uint32_t   divide = 1U;
+    uint32_t   period;
+    uint32_t   zero;
+    uint32_t   one;
+    uint32_t   bit_ns;
+    uint32_t   slots;
 
     assert_param(handle != NULL);
     assert_param(htim != NULL);
@@ -155,26 +155,26 @@ ws28xx_err_t ws28xx_init(ws28xx_t *handle, TIM_HandleTypeDef *htim, uint16_t mhz
     /* Runs once. A check that fails breaks out to the one return at the end. */
     do
     {
-        if ((mhz < WS28XX_MHZ_MIN) || (channel > TIM_CHANNEL_4) || ((channel % 4U) != 0U) ||
-            (count == 0U) || (count > WS28XX_MAX))
+        if ((mhz < WS28_MHZ_MIN) || (channel > TIM_CHANNEL_4) || ((channel % 4U) != 0U) ||
+            (count == 0U) || (count > WS28_MAX))
         {
             break;
         }
 
         /* Each time in timer counts, to the nearest, with the clock divided as
            little as keeps the high of a 1 in a byte: 1 up to 364 MHz. */
-        while (ws28xx_counts(mhz, WS28XX_ONE_NS, divide) > WS28XX_HIGH_MAX)
+        while (ws28_counts(mhz, WS28_ONE_NS, divide) > WS28_HIGH_MAX)
         {
             divide++;
         }
-        period = ws28xx_counts(mhz, WS28XX_BIT_NS, divide);
-        zero   = ws28xx_counts(mhz, WS28XX_ZERO_NS, divide);
-        one    = ws28xx_counts(mhz, WS28XX_ONE_NS, divide);
+        period = ws28_counts(mhz, WS28_BIT_NS, divide);
+        zero   = ws28_counts(mhz, WS28_ZERO_NS, divide);
+        one    = ws28_counts(mhz, WS28_ONE_NS, divide);
 
         /* CubeMX links the DMA of each channel at its place in hdma[]. Times that
            come out the same in whole counts could not be told apart. */
         handle->priv.hdma = htim->hdma[TIM_DMA_ID_CC1 + (channel / 4U)];
-        if (!ws28xx_dma_ok(handle->priv.hdma, WS28XX_TIMER_32B(htim->Instance)) || (zero == 0U) ||
+        if (!ws28_dma_ok(handle->priv.hdma, WS28_TIMER_32B(htim->Instance)) || (zero == 0U) ||
             (one <= zero) || (one >= period))
         {
             break;
@@ -187,10 +187,10 @@ ws28xx_err_t ws28xx_init(ws28xx_t *handle, TIM_HandleTypeDef *htim, uint16_t mhz
 
         /* A frame lasts its bits and the reset after them, rounded up to whole ms.
            The bit as the timer makes it, which the whole counts leave up to 4 %
-           off WS28XX_BIT_NS, and a long frame by more than the reset. */
+           off WS28_BIT_NS, and a long frame by more than the reset. */
         bit_ns               = ((period * divide * 1000U) + (uint32_t)mhz - 1U) / (uint32_t)mhz;
-        slots                = ((uint32_t)count * WS28XX_BITS) + WS28XX_LEAD + WS28XX_TAIL;
-        handle->priv.gap     = ((slots * bit_ns / 1000U) + WS28XX_RESET_US + 999U) / 1000U;
+        slots                = ((uint32_t)count * WS28_BITS) + WS28_LEAD + WS28_TAIL;
+        handle->priv.gap     = ((slots * bit_ns / 1000U) + WS28_RESET_US + 999U) / 1000U;
         handle->priv.channel = channel;
         handle->priv.count   = count;
         handle->priv.level   = 255U;
@@ -200,19 +200,19 @@ ws28xx_err_t ws28xx_init(ws28xx_t *handle, TIM_HandleTypeDef *htim, uint16_t mhz
         handle->priv.pulse   = &memory[(uint32_t)count * 3U];
 
         /* A DMA reads half words from an even address. */
-        handle->priv.pulse += (uintptr_t)handle->priv.pulse % WS28XX_STEP;
-        (void)memset(memory, 0, WS28XX_SIZE(count));
+        handle->priv.pulse += (uintptr_t)handle->priv.pulse % WS28_STEP;
+        (void)memset(memory, 0, WS28_SIZE(count));
 
         /* A frame of zeros has no bit in it at all, and holds the line low. */
         handle->priv.htim = htim;
-        err               = ws28xx_send(handle);
-        if (err != WS28XX_ERR_NONE)
+        err               = ws28_send(handle);
+        if (err != WS28_ERR_NONE)
         {
             handle->priv.htim = NULL;
             break;
         }
 
-        err = ws28xx_show(handle);
+        err = ws28_show(handle);
     }
     while (false);
 
@@ -221,25 +221,25 @@ ws28xx_err_t ws28xx_init(ws28xx_t *handle, TIM_HandleTypeDef *htim, uint16_t mhz
 
 /*****************************************************************************************************/
 /**
- * @brief Give one LED a colour. The strip shows it with the next ws28xx_show().
+ * @brief Give one LED a colour. The strip shows it with the next ws28_show().
  *
  * Any time, also while a frame goes out: that one has what it had.
  *
- * @param[in,out] handle  Handle from ws28xx_init().
+ * @param[in,out] handle  Handle from ws28_init().
  * @param[in]     index   The LED, 0 for the first one, nearest the MCU.
- * @param[in]     color   0xRRGGBB, or WS28XX_RGB(red, green, blue).
- * @return WS28XX_ERR_NONE, or WS28XX_ERR_INVALID for no ws28xx_init() or an LED the strip has not.
+ * @param[in]     color   0xRRGGBB, or WS28_RGB(red, green, blue).
+ * @return WS28_ERR_NONE, or WS28_ERR_INVALID for no ws28_init() or an LED the strip has not.
  */
-ws28xx_err_t ws28xx_set(ws28xx_t *handle, uint16_t index, uint32_t color)
+ws28_err_t ws28_set(ws28_t *handle, uint16_t index, uint32_t color)
 {
-    ws28xx_err_t err = WS28XX_ERR_INVALID;
+    ws28_err_t err = WS28_ERR_INVALID;
 
     assert_param(handle != NULL);
 
     if ((handle->priv.htim != NULL) && (index < handle->priv.count))
     {
-        ws28xx_put(handle, index, color);
-        err = WS28XX_ERR_NONE;
+        ws28_put(handle, index, color);
+        err = WS28_ERR_NONE;
     }
 
     return err;
@@ -247,15 +247,15 @@ ws28xx_err_t ws28xx_set(ws28xx_t *handle, uint16_t index, uint32_t color)
 
 /*****************************************************************************************************/
 /**
- * @brief Give every LED the same colour. The strip shows it with the next ws28xx_show().
+ * @brief Give every LED the same colour. The strip shows it with the next ws28_show().
  *
- * @param[in,out] handle  Handle from ws28xx_init().
+ * @param[in,out] handle  Handle from ws28_init().
  * @param[in]     color   0xRRGGBB, or 0 to switch them all off.
- * @return WS28XX_ERR_NONE, or WS28XX_ERR_INVALID for no ws28xx_init().
+ * @return WS28_ERR_NONE, or WS28_ERR_INVALID for no ws28_init().
  */
-ws28xx_err_t ws28xx_fill(ws28xx_t *handle, uint32_t color)
+ws28_err_t ws28_fill(ws28_t *handle, uint32_t color)
 {
-    ws28xx_err_t err = WS28XX_ERR_INVALID;
+    ws28_err_t err = WS28_ERR_INVALID;
 
     assert_param(handle != NULL);
 
@@ -263,10 +263,10 @@ ws28xx_err_t ws28xx_fill(ws28xx_t *handle, uint32_t color)
     {
         for (uint16_t index = 0U; index < handle->priv.count; index++)
         {
-            ws28xx_put(handle, index, color);
+            ws28_put(handle, index, color);
         }
 
-        err = WS28XX_ERR_NONE;
+        err = WS28_ERR_NONE;
     }
 
     return err;
@@ -274,25 +274,25 @@ ws28xx_err_t ws28xx_fill(ws28xx_t *handle, uint32_t color)
 
 /*****************************************************************************************************/
 /**
- * @brief Set the brightness of the whole strip, from the next ws28xx_show() on.
+ * @brief Set the brightness of the whole strip, from the next ws28_show() on.
  *
  * The colours keep their values, so the brightness can go up again with nothing
  * lost. It goes by the eye: 128 looks half as bright as 255.
  *
- * @param[in,out] handle  Handle from ws28xx_init().
- * @param[in]     level   0 for off to 255, where ws28xx_init() starts.
- * @return WS28XX_ERR_NONE, or WS28XX_ERR_INVALID for no ws28xx_init().
+ * @param[in,out] handle  Handle from ws28_init().
+ * @param[in]     level   0 for off to 255, where ws28_init() starts.
+ * @return WS28_ERR_NONE, or WS28_ERR_INVALID for no ws28_init().
  */
-ws28xx_err_t ws28xx_brightness(ws28xx_t *handle, uint8_t level)
+ws28_err_t ws28_brightness(ws28_t *handle, uint8_t level)
 {
-    ws28xx_err_t err = WS28XX_ERR_INVALID;
+    ws28_err_t err = WS28_ERR_INVALID;
 
     assert_param(handle != NULL);
 
     if (handle->priv.htim != NULL)
     {
         handle->priv.level = level;
-        err                = WS28XX_ERR_NONE;
+        err                = WS28_ERR_NONE;
     }
 
     return err;
@@ -303,19 +303,19 @@ ws28xx_err_t ws28xx_brightness(ws28xx_t *handle, uint8_t level)
  * @brief Send the colours to the strip, and return while the DMA sends them.
  *
  * It waits first, but only while the last frame and the reset after it are not
- * over. As ws28xx_config.h ships, that is up to 3 ms for a strip of 30 LEDs, and
+ * over. As ws28_config.h ships, that is up to 3 ms for a strip of 30 LEDs, and
  * 1 ms more for each 33 after that. With an RTOS it sleeps meanwhile, so every
  * other thread runs: call it from a thread, once the RTOS has started.
  * Not from an interrupt, as the wait counts on HAL_GetTick().
  *
- * @param[in,out] handle  Handle from ws28xx_init().
- * @return WS28XX_ERR_NONE, or the WS28XX_ERR_ value that says what went wrong.
+ * @param[in,out] handle  Handle from ws28_init().
+ * @return WS28_ERR_NONE, or the WS28_ERR_ value that says what went wrong.
  */
-ws28xx_err_t ws28xx_show(ws28xx_t *handle)
+ws28_err_t ws28_show(ws28_t *handle)
 {
     assert_param(handle != NULL);
 
-    return ws28xx_start(handle, true);
+    return ws28_start(handle, true);
 }
 
 /*****************************************************************************************************/
@@ -323,19 +323,19 @@ ws28xx_err_t ws28xx_show(ws28xx_t *handle)
  * @brief Send the colours to the strip if it is ready for them, and never wait.
  *
  * Ready is when the last frame and the reset after it are over. Then it sends
- * like ws28xx_show(), and if not it returns WS28XX_ERR_BUSY at once. For a loop
+ * like ws28_show(), and if not it returns WS28_ERR_BUSY at once. For a loop
  * with more to do: call it again on the next turn, and the colours set
  * meanwhile go out then.
  *
- * @param[in,out] handle  Handle from ws28xx_init().
- * @return WS28XX_ERR_NONE when the frame went out, WS28XX_ERR_BUSY when it is
- *         not time yet, or the WS28XX_ERR_ value that says what went wrong.
+ * @param[in,out] handle  Handle from ws28_init().
+ * @return WS28_ERR_NONE when the frame went out, WS28_ERR_BUSY when it is
+ *         not time yet, or the WS28_ERR_ value that says what went wrong.
  */
-ws28xx_err_t ws28xx_show_nb(ws28xx_t *handle)
+ws28_err_t ws28_show_nb(ws28_t *handle)
 {
     assert_param(handle != NULL);
 
-    return ws28xx_start(handle, false);
+    return ws28_start(handle, false);
 }
 
 /*
@@ -349,11 +349,11 @@ ws28xx_err_t ws28xx_show_nb(ws28xx_t *handle)
  * @brief A time in timer counts, to the nearest.
  *
  * @param[in] mhz     The timer's clock in MHz, up to 65535.
- * @param[in] ns      The time, up to WS28XX_BIT_NS.
+ * @param[in] ns      The time, up to WS28_BIT_NS.
  * @param[in] divide  The prescaler, plus 1.
  * @return The counts.
  */
-static uint32_t ws28xx_counts(uint16_t mhz, uint32_t ns, uint32_t divide)
+static uint32_t ws28_counts(uint16_t mhz, uint32_t ns, uint32_t divide)
 {
     return (((uint32_t)mhz * ns) + (500U * divide)) / (1000U * divide);
 }
@@ -366,7 +366,7 @@ static uint32_t ws28xx_counts(uint16_t mhz, uint32_t ns, uint32_t divide)
  * @param[in] wide  The timer has 32 bits.
  * @return true when it does.
  */
-static bool ws28xx_dma_ok(const DMA_HandleTypeDef *hdma, bool wide)
+static bool ws28_dma_ok(const DMA_HandleTypeDef *hdma, bool wide)
 {
     bool ok = false;
 
@@ -403,14 +403,14 @@ static bool ws28xx_dma_ok(const DMA_HandleTypeDef *hdma, bool wide)
 /**
  * @brief Put a colour in the memory of one LED, in the order the strip takes it.
  *
- * @param[in,out] handle  Handle from ws28xx_init().
+ * @param[in,out] handle  Handle from ws28_init().
  * @param[in]     index   An LED the strip has.
  * @param[in]     color   0xRRGGBB.
  */
-static void ws28xx_put(ws28xx_t *handle, uint16_t index, uint32_t color)
+static void ws28_put(ws28_t *handle, uint16_t index, uint32_t color)
 {
     uint8_t       *pixel = &handle->priv.pixel[(uint32_t)index * 3U];
-    const uint8_t *place = ws28xx_place[WS28XX_ORDER];
+    const uint8_t *place = ws28_place[WS28_ORDER];
 
     pixel[place[0]] = (uint8_t)(color >> 16);
     pixel[place[1]] = (uint8_t)(color >> 8);
@@ -425,25 +425,25 @@ static void ws28xx_put(ws28xx_t *handle, uint16_t index, uint32_t color)
  * reset is over: the gap is the frame and the reset, and a whole ms more, as
  * HAL_GetTick() may count one just after the frame started.
  *
- * @param[in] handle  Handle from ws28xx_init().
- * @return WS28XX_ERR_NONE when a frame may go out, WS28XX_ERR_BUSY while not
- *         yet, or WS28XX_ERR_DMA for a DMA that never ended.
+ * @param[in] handle  Handle from ws28_init().
+ * @return WS28_ERR_NONE when a frame may go out, WS28_ERR_BUSY while not
+ *         yet, or WS28_ERR_DMA for a DMA that never ended.
  */
-static ws28xx_err_t ws28xx_ready(const ws28xx_t *handle)
+static ws28_err_t ws28_ready(const ws28_t *handle)
 {
-    ws28xx_err_t err     = WS28XX_ERR_BUSY;
-    uint32_t     elapsed = HAL_GetTick() - handle->priv.start;
+    ws28_err_t err     = WS28_ERR_BUSY;
+    uint32_t   elapsed = HAL_GetTick() - handle->priv.start;
 
     if (HAL_DMA_GetState(handle->priv.hdma) != HAL_DMA_STATE_READY)
     {
-        if (elapsed > (handle->priv.gap * WS28XX_STUCK))
+        if (elapsed > (handle->priv.gap * WS28_STUCK))
         {
-            err = WS28XX_ERR_DMA;
+            err = WS28_ERR_DMA;
         }
     }
     else if (elapsed > handle->priv.gap)
     {
-        err = WS28XX_ERR_NONE;
+        err = WS28_ERR_NONE;
     }
     else
     {
@@ -462,27 +462,27 @@ static ws28xx_err_t ws28xx_ready(const ws28xx_t *handle)
  * without one none, so the frame goes out the moment it may. Without wait it
  * asks once.
  *
- * @param[in,out] handle  Handle from ws28xx_init().
+ * @param[in,out] handle  Handle from ws28_init().
  * @param[in]     wait    Wait for the last frame and the reset, or return at once.
- * @return WS28XX_ERR_NONE, or the WS28XX_ERR_ value that says what went wrong.
+ * @return WS28_ERR_NONE, or the WS28_ERR_ value that says what went wrong.
  */
-static ws28xx_err_t ws28xx_start(ws28xx_t *handle, bool wait)
+static ws28_err_t ws28_start(ws28_t *handle, bool wait)
 {
-    ws28xx_err_t err = WS28XX_ERR_INVALID;
+    ws28_err_t err = WS28_ERR_INVALID;
 
     if (handle->priv.htim != NULL)
     {
-        err = ws28xx_ready(handle);
-        while (wait && (err == WS28XX_ERR_BUSY))
+        err = ws28_ready(handle);
+        while (wait && (err == WS28_ERR_BUSY))
         {
             osal_pause();
-            err = ws28xx_ready(handle);
+            err = ws28_ready(handle);
         }
 
-        if (err == WS28XX_ERR_NONE)
+        if (err == WS28_ERR_NONE)
         {
-            ws28xx_encode(handle);
-            err = ws28xx_send(handle);
+            ws28_encode(handle);
+            err = ws28_send(handle);
         }
     }
 
@@ -493,24 +493,24 @@ static ws28xx_err_t ws28xx_start(ws28xx_t *handle, bool wait)
 /**
  * @brief Turn the colours into a compare value for each bit, with the brightness and the curve.
  *
- * @param[in,out] handle  Handle from ws28xx_init().
+ * @param[in,out] handle  Handle from ws28_init().
  */
-static void ws28xx_encode(ws28xx_t *handle)
+static void ws28_encode(ws28_t *handle)
 {
-    uint8_t  *pulse = &handle->priv.pulse[WS28XX_LEAD * WS28XX_STEP];
+    uint8_t  *pulse = &handle->priv.pulse[WS28_LEAD * WS28_STEP];
     uint32_t bytes  = (uint32_t)handle->priv.count * 3U;
     uint32_t scale  = (uint32_t)handle->priv.level + 1U;
 
     for (uint32_t i = 0U; i < bytes; i++)
     {
         /* The brightness before the curve, so its steps look even too. */
-        uint8_t value = ws28xx_gamma[((uint32_t)handle->priv.pixel[i] * scale) >> 8];
+        uint8_t value = ws28_gamma[((uint32_t)handle->priv.pixel[i] * scale) >> 8];
 
         for (uint8_t bit = 0x80U; bit != 0U; bit = (uint8_t)(bit >> 1))
         {
             /* Of a half word this is the low byte. The high one stays 0. */
             *pulse = ((value & bit) != 0U) ? handle->priv.one : handle->priv.zero;
-            pulse += WS28XX_STEP;
+            pulse += WS28_STEP;
         }
     }
 }
@@ -520,12 +520,12 @@ static void ws28xx_encode(ws28xx_t *handle)
  * @brief Start the DMA on the frame in memory.
  *
  * @param[in,out] handle  Handle with a timer.
- * @return WS28XX_ERR_NONE, or WS28XX_ERR_HAL.
+ * @return WS28_ERR_NONE, or WS28_ERR_HAL.
  */
-static ws28xx_err_t ws28xx_send(ws28xx_t *handle)
+static ws28_err_t ws28_send(ws28_t *handle)
 {
-    ws28xx_err_t err   = WS28XX_ERR_HAL;
-    uint16_t     slots = (uint16_t)((handle->priv.count * WS28XX_BITS) + WS28XX_LEAD + WS28XX_TAIL);
+    ws28_err_t err   = WS28_ERR_HAL;
+    uint16_t   slots = (uint16_t)((handle->priv.count * WS28_BITS) + WS28_LEAD + WS28_TAIL);
 
     /* The counter stands still while the HAL sets the DMA up, and starts once all
        is ready. Running, an interrupt in the middle could let out a bit of the
@@ -534,10 +534,10 @@ static ws28xx_err_t ws28xx_send(ws28xx_t *handle)
     handle->priv.start = HAL_GetTick();
 
     /* The HAL wants the address as a uint32_t pointer. The DMA reads bytes or half words. */
-    if (HAL_TIM_PWM_Start_DMA(handle->priv.htim, handle->priv.channel, (uint32_t *)handle->priv.pulse,
-                              slots) == HAL_OK)
+    if (HAL_TIM_PWM_Start_DMA(handle->priv.htim, handle->priv.channel,
+                              (uint32_t *)handle->priv.pulse, slots) == HAL_OK)
     {
-        err = WS28XX_ERR_NONE;
+        err = WS28_ERR_NONE;
     }
 
     return err;

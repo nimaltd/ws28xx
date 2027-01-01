@@ -225,7 +225,7 @@ uint32_t HAL_GetTick(void);
 
 /*****************************************************************************************************/
 /**
- * @brief Wait. osal calls it bare metal; ws28xx and its tests do not.
+ * @brief Wait. osal calls it bare metal; ws28 and its tests do not.
  */
 void HAL_Delay(uint32_t Delay);
 

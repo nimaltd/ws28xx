@@ -1,6 +1,6 @@
 /**
- * @file        test_ws28xx.c
- * @brief       Host unit tests for ws28xx, over a timer and DMA the tests make up.
+ * @file        test_ws28.c
+ * @brief       Host unit tests for ws28, over a timer and DMA the tests make up.
  *
  * @author      Nima Askari (NimaLTD)
  * @website     https://nimaltd.com
@@ -17,7 +17,7 @@
  *              more for the timer to come round, and its DMA is busy until then.
  *              tearDown() fails a test where a frame started over one still
  *              going, with the counter running or the timer not loaded, or less
- *              than WS28XX_RESET_US after the last high of the one before.
+ *              than WS28_RESET_US after the last high of the one before.
  *              osal_pause() sleeps to the next ms, as an RTOS wakes at its next
  *              tick, or does nothing where a test says bare metal.
  *              The suite is built once for each setting it tries, see
@@ -35,7 +35,7 @@
 #include <string.h>
 
 #include "unity.h"
-#include "ws28xx.h"
+#include "ws28.h"
 
 /*
  * ****************************************************************************************************
@@ -45,12 +45,12 @@
 
 #define COUNT               8U
 #define CLOCK_MHZ           48U
-#define RESET_NS            ((uint64_t)WS28XX_RESET_US * 1000U)
+#define RESET_NS            ((uint64_t)WS28_RESET_US * 1000U)
 #define MS                  1000000ULL
 
-/* The times ws28xx_config.h ships, which every chip's datasheet takes. */
-#define SHIPPED_TIMES       ((WS28XX_BIT_NS == 1250U) && (WS28XX_ZERO_NS == 300U) && \
-                             (WS28XX_ONE_NS == 700U) && (WS28XX_RESET_US == 280U))
+/* The times ws28_config.h ships, which every chip's datasheet takes. */
+#define SHIPPED_TIMES       ((WS28_BIT_NS == 1250U) && (WS28_ZERO_NS == 300U) && \
+                             (WS28_ONE_NS == 700U) && (WS28_RESET_US == 280U))
 
 /* Bytes after the memory a strip may use, which it must leave as they are. */
 #define GUARD               16U
@@ -114,8 +114,8 @@ typedef struct
  * ****************************************************************************************************
 */
 
-static uint8_t           memory[WS28XX_SIZE(WS28XX_MAX) + GUARD];
-static ws28xx_t          strip;
+static uint8_t           memory[WS28_SIZE(WS28_MAX) + GUARD];
+static ws28_t            strip;
 static TIM_TypeDef       tim;
 static DMA_HandleTypeDef dma[4];
 
@@ -344,10 +344,10 @@ void assert_failed(uint8_t *file, uint32_t line)
 /**
  * @brief Set up the strip on channel 1 of the timer, at the clock of the test.
  */
-static ws28xx_err_t init(uint16_t count)
+static ws28_err_t init(uint16_t count)
 {
-    memset(&memory[WS28XX_SIZE(count)], GUARD_BYTE, GUARD);
-    return ws28xx_init(&strip, &board.timer, clock_mhz, TIM_CHANNEL_1, memory, count);
+    memset(&memory[WS28_SIZE(count)], GUARD_BYTE, GUARD);
+    return ws28_init(&strip, &board.timer, clock_mhz, TIM_CHANNEL_1, memory, count);
 }
 
 /*****************************************************************************************************/
@@ -370,14 +370,14 @@ static timing_t timing_for(uint32_t mhz)
     timing_t t = { 0 };
 
     t.divide = 1U;
-    while (nearest(mhz * (double)WS28XX_ONE_NS / 1000.0 / t.divide) > 255U)
+    while (nearest(mhz * (double)WS28_ONE_NS / 1000.0 / t.divide) > 255U)
     {
         t.divide++;
     }
 
-    t.period = nearest(mhz * (double)WS28XX_BIT_NS / 1000.0 / t.divide);
-    t.zero   = nearest(mhz * (double)WS28XX_ZERO_NS / 1000.0 / t.divide);
-    t.one    = nearest(mhz * (double)WS28XX_ONE_NS / 1000.0 / t.divide);
+    t.period = nearest(mhz * (double)WS28_BIT_NS / 1000.0 / t.divide);
+    t.zero   = nearest(mhz * (double)WS28_ZERO_NS / 1000.0 / t.divide);
+    t.one    = nearest(mhz * (double)WS28_ONE_NS / 1000.0 / t.divide);
     t.ok     = ((mhz >= 8U) && (t.zero > 0U) && (t.one > t.zero) && (t.one < t.period));
 
     return t;
@@ -413,13 +413,13 @@ static uint8_t byte_sent(uint16_t led, uint8_t which)
 static void check_led(uint16_t led, uint8_t red, uint8_t green, uint8_t blue)
 {
     static const char *const order[] = {
-        [WS28XX_ORDER_GRB] = "GRB", [WS28XX_ORDER_RGB] = "RGB", [WS28XX_ORDER_BRG] = "BRG",
-        [WS28XX_ORDER_BGR] = "BGR", [WS28XX_ORDER_RBG] = "RBG", [WS28XX_ORDER_GBR] = "GBR",
+        [WS28_ORDER_GRB] = "GRB", [WS28_ORDER_RGB] = "RGB", [WS28_ORDER_BRG] = "BRG",
+        [WS28_ORDER_BGR] = "BGR", [WS28_ORDER_RBG] = "RBG", [WS28_ORDER_GBR] = "GBR",
     };
 
     for (uint8_t i = 0U; i < 3U; i++)
     {
-        char    colour = order[WS28XX_ORDER][i];
+        char    colour = order[WS28_ORDER][i];
         uint8_t expect = (colour == 'R') ? red : ((colour == 'G') ? green : blue);
 
         TEST_ASSERT_EQUAL_HEX8(expect, byte_sent(led, i));
@@ -446,7 +446,7 @@ static void check_guard(uint16_t count)
 {
     for (uint32_t i = 0U; i < GUARD; i++)
     {
-        TEST_ASSERT_EQUAL_HEX8_MESSAGE(GUARD_BYTE, memory[WS28XX_SIZE(count) + i],
+        TEST_ASSERT_EQUAL_HEX8_MESSAGE(GUARD_BYTE, memory[WS28_SIZE(count) + i],
                                        "wrote past its memory");
     }
 }
@@ -509,7 +509,7 @@ void setUp(void)
 void tearDown(void)
 {
     TEST_ASSERT_EQUAL_UINT32_MESSAGE(0U, overlaps, "a frame started over one still going");
-    TEST_ASSERT_EQUAL_UINT32_MESSAGE(0U, counter_running, "a frame started with the counter running");
+    TEST_ASSERT_EQUAL_UINT32_MESSAGE(0U, counter_running, "a frame started while the counter ran");
     TEST_ASSERT_EQUAL_UINT32_MESSAGE(0U, not_loaded, "a frame started before the timer was set");
     TEST_ASSERT_TRUE_MESSAGE(shortest_reset >= RESET_NS, "less than the reset between two frames");
 }
@@ -523,7 +523,7 @@ void tearDown(void)
 /*****************************************************************************************************/
 static void test_init_holds_the_line_low_then_switches_every_led_off(void)
 {
-    TEST_ASSERT_EQUAL(WS28XX_ERR_NONE, init(COUNT));
+    TEST_ASSERT_EQUAL(WS28_ERR_NONE, init(COUNT));
     TEST_ASSERT_EQUAL_UINT32(2U, frames);
 
     /* A frame of zeros first, as long as a real one, which holds the line low. */
@@ -552,7 +552,7 @@ static void test_the_timer_for_every_clock(void)
 
         setUp();
         clock_mhz = given;
-        TEST_ASSERT_EQUAL_MESSAGE(t.ok ? WS28XX_ERR_NONE : WS28XX_ERR_INVALID, init(1U),
+        TEST_ASSERT_EQUAL_MESSAGE(t.ok ? WS28_ERR_NONE : WS28_ERR_INVALID, init(1U),
                                   "a clock taken or refused against the README");
         if (!t.ok)
         {
@@ -585,8 +585,8 @@ static void test_the_timer_for_every_clock(void)
 #endif
 
         /* And they are what goes out. */
-        TEST_ASSERT_EQUAL(WS28XX_ERR_NONE, ws28xx_fill(&strip, 0xFFFFFFU));
-        TEST_ASSERT_EQUAL(WS28XX_ERR_NONE, ws28xx_show(&strip));
+        TEST_ASSERT_EQUAL(WS28_ERR_NONE, ws28_fill(&strip, 0xFFFFFFU));
+        TEST_ASSERT_EQUAL(WS28_ERR_NONE, ws28_show(&strip));
         for (uint32_t i = 2U; i < 26U; i++)
         {
             TEST_ASSERT_EQUAL_UINT16(strip.priv.one, last_copy[i]);
@@ -602,14 +602,14 @@ static void test_bad_arguments_are_refused(void)
 
     for (uint32_t i = 0U; i < sizeof(channel) / sizeof(channel[0]); i++)
     {
-        TEST_ASSERT_EQUAL(WS28XX_ERR_INVALID,
-                          ws28xx_init(&strip, &board.timer, CLOCK_MHZ, channel[i], memory, COUNT));
+        TEST_ASSERT_EQUAL(WS28_ERR_INVALID,
+                          ws28_init(&strip, &board.timer, CLOCK_MHZ, channel[i], memory, COUNT));
     }
 
-    TEST_ASSERT_EQUAL(WS28XX_ERR_INVALID,
-                      ws28xx_init(&strip, &board.timer, CLOCK_MHZ, TIM_CHANNEL_1, memory, 0U));
-    TEST_ASSERT_EQUAL(WS28XX_ERR_INVALID, ws28xx_init(&strip, &board.timer, CLOCK_MHZ, TIM_CHANNEL_1,
-                                                      memory, WS28XX_MAX + 1U));
+    TEST_ASSERT_EQUAL(WS28_ERR_INVALID,
+                      ws28_init(&strip, &board.timer, CLOCK_MHZ, TIM_CHANNEL_1, memory, 0U));
+    TEST_ASSERT_EQUAL(WS28_ERR_INVALID, ws28_init(&strip, &board.timer, CLOCK_MHZ, TIM_CHANNEL_1,
+                                                  memory, WS28_MAX + 1U));
     TEST_ASSERT_EQUAL_UINT32(0U, frames);
 
     /* Refused, it leaves the timer as it was. */
@@ -617,11 +617,11 @@ static void test_bad_arguments_are_refused(void)
     TEST_ASSERT_EQUAL_UINT32(999U, tim.ARR);
 
     /* A handle that is not set up is refused by every call. */
-    TEST_ASSERT_EQUAL(WS28XX_ERR_INVALID, ws28xx_set(&strip, 0U, 0xFFFFFFU));
-    TEST_ASSERT_EQUAL(WS28XX_ERR_INVALID, ws28xx_fill(&strip, 0xFFFFFFU));
-    TEST_ASSERT_EQUAL(WS28XX_ERR_INVALID, ws28xx_brightness(&strip, 10U));
-    TEST_ASSERT_EQUAL(WS28XX_ERR_INVALID, ws28xx_show(&strip));
-    TEST_ASSERT_EQUAL(WS28XX_ERR_INVALID, ws28xx_show_nb(&strip));
+    TEST_ASSERT_EQUAL(WS28_ERR_INVALID, ws28_set(&strip, 0U, 0xFFFFFFU));
+    TEST_ASSERT_EQUAL(WS28_ERR_INVALID, ws28_fill(&strip, 0xFFFFFFU));
+    TEST_ASSERT_EQUAL(WS28_ERR_INVALID, ws28_brightness(&strip, 10U));
+    TEST_ASSERT_EQUAL(WS28_ERR_INVALID, ws28_show(&strip));
+    TEST_ASSERT_EQUAL(WS28_ERR_INVALID, ws28_show_nb(&strip));
     TEST_ASSERT_EQUAL_UINT32(0U, frames);
 }
 
@@ -640,13 +640,13 @@ static void test_each_channel_has_its_own_dma(void)
         {
             if (other != k)
             {
-                TEST_ASSERT_EQUAL(WS28XX_ERR_INVALID, ws28xx_init(&strip, &board.timer, CLOCK_MHZ,
-                                                                  other * 4U, memory, COUNT));
+                TEST_ASSERT_EQUAL(WS28_ERR_INVALID, ws28_init(&strip, &board.timer, CLOCK_MHZ,
+                                                              other * 4U, memory, COUNT));
             }
         }
 
-        TEST_ASSERT_EQUAL(WS28XX_ERR_NONE,
-                          ws28xx_init(&strip, &board.timer, CLOCK_MHZ, k * 4U, memory, COUNT));
+        TEST_ASSERT_EQUAL(WS28_ERR_NONE,
+                          ws28_init(&strip, &board.timer, CLOCK_MHZ, k * 4U, memory, COUNT));
         TEST_ASSERT_EQUAL_PTR(&dma[k], asked);
         TEST_ASSERT_EQUAL_UINT32(k * 4U, last.channel);
     }
@@ -656,9 +656,9 @@ static void test_each_channel_has_its_own_dma(void)
 static void test_the_order(void)
 {
     /* Red 255, green 128 and blue 0 go out as 255, 55 and 0, in the order of this build. */
-    TEST_ASSERT_EQUAL(WS28XX_ERR_NONE, init(3U));
-    TEST_ASSERT_EQUAL(WS28XX_ERR_NONE, ws28xx_set(&strip, 1U, WS28XX_RGB(255U, 128U, 0U)));
-    TEST_ASSERT_EQUAL(WS28XX_ERR_NONE, ws28xx_show(&strip));
+    TEST_ASSERT_EQUAL(WS28_ERR_NONE, init(3U));
+    TEST_ASSERT_EQUAL(WS28_ERR_NONE, ws28_set(&strip, 1U, WS28_RGB(255U, 128U, 0U)));
+    TEST_ASSERT_EQUAL(WS28_ERR_NONE, ws28_show(&strip));
 
     check_led(0U, 0U, 0U, 0U);
     check_led(1U, 255U, 55U, 0U);
@@ -668,30 +668,30 @@ static void test_the_order(void)
 /*****************************************************************************************************/
 static void test_the_curve_and_the_brightness(void)
 {
-    TEST_ASSERT_EQUAL(WS28XX_ERR_NONE, init(1U));
-    TEST_ASSERT_EQUAL(WS28XX_ERR_NONE, ws28xx_set(&strip, 0U, 0x8001FFU));
+    TEST_ASSERT_EQUAL(WS28_ERR_NONE, init(1U));
+    TEST_ASSERT_EQUAL(WS28_ERR_NONE, ws28_set(&strip, 0U, 0x8001FFU));
 
     /* 128 looks half as bright as 255, and a dim 1 stays lit. */
-    TEST_ASSERT_EQUAL(WS28XX_ERR_NONE, ws28xx_show(&strip));
+    TEST_ASSERT_EQUAL(WS28_ERR_NONE, ws28_show(&strip));
     check_led(0U, 55U, 1U, 255U);
 
-    TEST_ASSERT_EQUAL(WS28XX_ERR_NONE, ws28xx_brightness(&strip, 0U));
-    TEST_ASSERT_EQUAL(WS28XX_ERR_NONE, ws28xx_show(&strip));
+    TEST_ASSERT_EQUAL(WS28_ERR_NONE, ws28_brightness(&strip, 0U));
+    TEST_ASSERT_EQUAL(WS28_ERR_NONE, ws28_show(&strip));
     check_led(0U, 0U, 0U, 0U);
 
     /* The lowest step still lights what is bright enough. */
-    TEST_ASSERT_EQUAL(WS28XX_ERR_NONE, ws28xx_brightness(&strip, 1U));
-    TEST_ASSERT_EQUAL(WS28XX_ERR_NONE, ws28xx_show(&strip));
+    TEST_ASSERT_EQUAL(WS28_ERR_NONE, ws28_brightness(&strip, 1U));
+    TEST_ASSERT_EQUAL(WS28_ERR_NONE, ws28_show(&strip));
     check_led(0U, 1U, 0U, 1U);
 
     /* Half the brightness looks half as bright: 255 goes out as 54. */
-    TEST_ASSERT_EQUAL(WS28XX_ERR_NONE, ws28xx_brightness(&strip, 127U));
-    TEST_ASSERT_EQUAL(WS28XX_ERR_NONE, ws28xx_show(&strip));
+    TEST_ASSERT_EQUAL(WS28_ERR_NONE, ws28_brightness(&strip, 127U));
+    TEST_ASSERT_EQUAL(WS28_ERR_NONE, ws28_show(&strip));
     check_led(0U, 11U, 0U, 54U);
 
     /* The colours kept their values. */
-    TEST_ASSERT_EQUAL(WS28XX_ERR_NONE, ws28xx_brightness(&strip, 255U));
-    TEST_ASSERT_EQUAL(WS28XX_ERR_NONE, ws28xx_show(&strip));
+    TEST_ASSERT_EQUAL(WS28_ERR_NONE, ws28_brightness(&strip, 255U));
+    TEST_ASSERT_EQUAL(WS28_ERR_NONE, ws28_show(&strip));
     check_led(0U, 55U, 1U, 255U);
     check_ends();
 }
@@ -699,12 +699,12 @@ static void test_the_curve_and_the_brightness(void)
 /*****************************************************************************************************/
 static void test_set_and_fill(void)
 {
-    TEST_ASSERT_EQUAL(WS28XX_ERR_NONE, init(COUNT));
+    TEST_ASSERT_EQUAL(WS28_ERR_NONE, init(COUNT));
 
-    TEST_ASSERT_EQUAL(WS28XX_ERR_NONE, ws28xx_fill(&strip, 0x0000FFU));
-    TEST_ASSERT_EQUAL(WS28XX_ERR_NONE, ws28xx_set(&strip, COUNT - 1U, 0xFF0000U));
-    TEST_ASSERT_EQUAL(WS28XX_ERR_INVALID, ws28xx_set(&strip, COUNT, 0x00FF00U));
-    TEST_ASSERT_EQUAL(WS28XX_ERR_NONE, ws28xx_show(&strip));
+    TEST_ASSERT_EQUAL(WS28_ERR_NONE, ws28_fill(&strip, 0x0000FFU));
+    TEST_ASSERT_EQUAL(WS28_ERR_NONE, ws28_set(&strip, COUNT - 1U, 0xFF0000U));
+    TEST_ASSERT_EQUAL(WS28_ERR_INVALID, ws28_set(&strip, COUNT, 0x00FF00U));
+    TEST_ASSERT_EQUAL(WS28_ERR_NONE, ws28_show(&strip));
 
     for (uint16_t led = 0U; led < COUNT - 1U; led++)
     {
@@ -712,8 +712,8 @@ static void test_set_and_fill(void)
     }
     check_led(COUNT - 1U, 255U, 0U, 0U);
 
-    TEST_ASSERT_EQUAL(WS28XX_ERR_NONE, ws28xx_fill(&strip, 0U));
-    TEST_ASSERT_EQUAL(WS28XX_ERR_NONE, ws28xx_show(&strip));
+    TEST_ASSERT_EQUAL(WS28_ERR_NONE, ws28_fill(&strip, 0U));
+    TEST_ASSERT_EQUAL(WS28_ERR_NONE, ws28_show(&strip));
     for (uint16_t led = 0U; led < COUNT; led++)
     {
         check_led(led, 0U, 0U, 0U);
@@ -725,13 +725,13 @@ static void test_set_and_fill(void)
 /*****************************************************************************************************/
 static void test_a_frame_going_out_keeps_what_it_has(void)
 {
-    TEST_ASSERT_EQUAL(WS28XX_ERR_NONE, init(COUNT));
-    TEST_ASSERT_EQUAL(WS28XX_ERR_NONE, ws28xx_set(&strip, 0U, 0xFF0000U));
-    TEST_ASSERT_EQUAL(WS28XX_ERR_NONE, ws28xx_show(&strip));
+    TEST_ASSERT_EQUAL(WS28_ERR_NONE, init(COUNT));
+    TEST_ASSERT_EQUAL(WS28_ERR_NONE, ws28_set(&strip, 0U, 0xFF0000U));
+    TEST_ASSERT_EQUAL(WS28_ERR_NONE, ws28_show(&strip));
 
-    TEST_ASSERT_EQUAL(WS28XX_ERR_NONE, ws28xx_set(&strip, 0U, 0x0000FFU));
-    TEST_ASSERT_EQUAL(WS28XX_ERR_NONE, ws28xx_fill(&strip, 0x123456U));
-    TEST_ASSERT_EQUAL(WS28XX_ERR_NONE, ws28xx_brightness(&strip, 3U));
+    TEST_ASSERT_EQUAL(WS28_ERR_NONE, ws28_set(&strip, 0U, 0x0000FFU));
+    TEST_ASSERT_EQUAL(WS28_ERR_NONE, ws28_fill(&strip, 0x123456U));
+    TEST_ASSERT_EQUAL(WS28_ERR_NONE, ws28_brightness(&strip, 3U));
     for (uint32_t i = 0U; i < last.length; i++)
     {
         TEST_ASSERT_EQUAL_HEX16(last_copy[i], taken(last.data, i));
@@ -753,12 +753,12 @@ static void test_show_waits_for_the_frame_and_the_reset(void)
             setUp();
             rtos = (i % 2U) == 0U;
             step = took[t];
-            TEST_ASSERT_EQUAL(WS28XX_ERR_NONE, init(count[i / 2U]));
+            TEST_ASSERT_EQUAL(WS28_ERR_NONE, init(count[i / 2U]));
 
             for (uint32_t n = 0U; n < 5U; n++)
             {
-                TEST_ASSERT_EQUAL(WS28XX_ERR_NONE, ws28xx_set(&strip, 0U, 0xFFFFFFU));
-                TEST_ASSERT_EQUAL(WS28XX_ERR_NONE, ws28xx_show(&strip));
+                TEST_ASSERT_EQUAL(WS28_ERR_NONE, ws28_set(&strip, 0U, 0xFFFFFFU));
+                TEST_ASSERT_EQUAL(WS28_ERR_NONE, ws28_show(&strip));
                 now += (n % 2U == 0U) ? 0U : (uint64_t)n * 37U * 1000U;
             }
             TEST_ASSERT_EQUAL_UINT32(7U, frames);
@@ -773,7 +773,7 @@ static void test_the_reset_at_any_point_of_a_ms(void)
     /* A frame that starts at any point of a ms, then one more at once. Its
        length goes over ms after ms, so the reset is cut as short as it gets.
        10 MHz makes the bit 1.3 us, 4 % longer than 1.25: a long frame is out
-       later than the time a bit of WS28XX_BIT_NS gives it. 9 MHz makes it
+       later than the time a bit of WS28_BIT_NS gives it. 9 MHz makes it
        shorter. */
     const uint16_t clock[] = { CLOCK_MHZ, 10U, 9U };
 
@@ -792,10 +792,10 @@ static void test_the_reset_at_any_point_of_a_ms(void)
                 setUp();
                 rtos      = (phase < MS);
                 clock_mhz = clock[c];
-                TEST_ASSERT_EQUAL(WS28XX_ERR_NONE, init(count));
+                TEST_ASSERT_EQUAL(WS28_ERR_NONE, init(count));
                 now = ((now / MS) + 1000U) * MS + (phase % MS);
-                TEST_ASSERT_EQUAL(WS28XX_ERR_NONE, ws28xx_show(&strip));
-                TEST_ASSERT_EQUAL(WS28XX_ERR_NONE, ws28xx_show(&strip));
+                TEST_ASSERT_EQUAL(WS28_ERR_NONE, ws28_show(&strip));
+                TEST_ASSERT_EQUAL(WS28_ERR_NONE, ws28_show(&strip));
                 TEST_ASSERT_EQUAL_UINT32(4U, frames);
                 tearDown();
             }
@@ -813,11 +813,11 @@ static void test_a_long_strip_on_a_slow_clock(void)
     {
         TEST_IGNORE_MESSAGE("10 MHz cannot keep the times of this build apart");
     }
-    TEST_ASSERT_EQUAL(WS28XX_ERR_NONE, init(WS28XX_MAX));
+    TEST_ASSERT_EQUAL(WS28_ERR_NONE, init(WS28_MAX));
     for (uint32_t n = 0U; n < 3U; n++)
     {
-        TEST_ASSERT_EQUAL(WS28XX_ERR_NONE, ws28xx_set(&strip, WS28XX_MAX - 1U, 0xFFFFFFU));
-        TEST_ASSERT_EQUAL(WS28XX_ERR_NONE, ws28xx_show(&strip));
+        TEST_ASSERT_EQUAL(WS28_ERR_NONE, ws28_set(&strip, WS28_MAX - 1U, 0xFFFFFFU));
+        TEST_ASSERT_EQUAL(WS28_ERR_NONE, ws28_show(&strip));
     }
     TEST_ASSERT_EQUAL_UINT32(5U, frames);
 }
@@ -826,7 +826,7 @@ static void test_a_long_strip_on_a_slow_clock(void)
 static void test_how_long_show_waits(void)
 {
     /* At most the frame, the reset and 2 ms. 3 ms for 30 LEDs, as its comment says. */
-    const uint16_t count[] = { 1U, 23U, 30U, 63U, 96U, 300U, WS28XX_MAX };
+    const uint16_t count[] = { 1U, 23U, 30U, 63U, 96U, 300U, WS28_MAX };
 
     for (uint32_t i = 0U; i < sizeof(count) / sizeof(count[0]); i++)
     {
@@ -834,10 +834,10 @@ static void test_how_long_show_waits(void)
         uint64_t called;
 
         setUp();
-        TEST_ASSERT_EQUAL(WS28XX_ERR_NONE, init(count[i]));
+        TEST_ASSERT_EQUAL(WS28_ERR_NONE, init(count[i]));
         frame_ns = bits_ns((uint64_t)count[i] * 24U + 4U);
         called   = now;
-        TEST_ASSERT_EQUAL(WS28XX_ERR_NONE, ws28xx_show(&strip));
+        TEST_ASSERT_EQUAL(WS28_ERR_NONE, ws28_show(&strip));
 
         TEST_ASSERT_TRUE(last.at - frame[1].at <= frame_ns + RESET_NS + 2U * MS);
 #if SHIPPED_TIMES
@@ -854,7 +854,7 @@ static void test_how_long_show_waits(void)
         now += 1000U * MS;
         called = now;
         pauses = 0U;
-        TEST_ASSERT_EQUAL(WS28XX_ERR_NONE, ws28xx_show(&strip));
+        TEST_ASSERT_EQUAL(WS28_ERR_NONE, ws28_show(&strip));
         TEST_ASSERT_TRUE(last.at - called <= 3U * step);
         TEST_ASSERT_EQUAL_UINT32(0U, pauses);
         check_guard(count[i]);
@@ -867,21 +867,21 @@ static void test_show_nb_never_waits(void)
 {
     /* A loop with other work, 10 us of it each turn, and a new colour each
        turn. Right after init() its frame and reset are not over yet. */
-    uint32_t     busy = 0U;
-    ws28xx_err_t err  = WS28XX_ERR_BUSY;
+    uint32_t   busy = 0U;
+    ws28_err_t err  = WS28_ERR_BUSY;
 
-    TEST_ASSERT_EQUAL(WS28XX_ERR_NONE, init(COUNT));
+    TEST_ASSERT_EQUAL(WS28_ERR_NONE, init(COUNT));
     pauses = 0U;
 
-    while (err == WS28XX_ERR_BUSY)
+    while (err == WS28_ERR_BUSY)
     {
         uint64_t called = now;
 
-        TEST_ASSERT_EQUAL(WS28XX_ERR_NONE,
-                          ws28xx_set(&strip, 0U, ((busy % 2U) == 0U) ? 0xFF0000U : 0x0000FFU));
-        err = ws28xx_show_nb(&strip);
-        TEST_ASSERT_TRUE_MESSAGE(now - called <= 3U * step, "ws28xx_show_nb() waited");
-        if (err == WS28XX_ERR_BUSY)
+        TEST_ASSERT_EQUAL(WS28_ERR_NONE,
+                          ws28_set(&strip, 0U, ((busy % 2U) == 0U) ? 0xFF0000U : 0x0000FFU));
+        err = ws28_show_nb(&strip);
+        TEST_ASSERT_TRUE_MESSAGE(now - called <= 3U * step, "ws28_show_nb() waited");
+        if (err == WS28_ERR_BUSY)
         {
             TEST_ASSERT_EQUAL_UINT32(2U, frames);
             busy++;
@@ -890,42 +890,42 @@ static void test_show_nb_never_waits(void)
     }
 
     /* It went out once ready, with the colour set last, and nothing paused. */
-    TEST_ASSERT_EQUAL(WS28XX_ERR_NONE, err);
+    TEST_ASSERT_EQUAL(WS28_ERR_NONE, err);
     TEST_ASSERT_TRUE(busy > 10U);
     TEST_ASSERT_EQUAL_UINT32(3U, frames);
     TEST_ASSERT_EQUAL_UINT32(0U, pauses);
     check_led(0U, ((busy % 2U) == 0U) ? 255U : 0U, 0U, ((busy % 2U) == 0U) ? 0U : 255U);
 
     /* And at once the next one is not ready. */
-    TEST_ASSERT_EQUAL(WS28XX_ERR_BUSY, ws28xx_show_nb(&strip));
+    TEST_ASSERT_EQUAL(WS28_ERR_BUSY, ws28_show_nb(&strip));
     TEST_ASSERT_EQUAL_UINT32(3U, frames);
 }
 
 /*****************************************************************************************************/
 static void test_show_nb_and_a_dma_that_never_ends(void)
 {
-    TEST_ASSERT_EQUAL(WS28XX_ERR_NONE, init(COUNT));
+    TEST_ASSERT_EQUAL(WS28_ERR_NONE, init(COUNT));
     now = ((now / MS) + 1000U) * MS;
 
     /* A frame whose DMA never ends is busy at first, then an error after 4
        times its gap. */
-    TEST_ASSERT_EQUAL(WS28XX_ERR_NONE, ws28xx_show_nb(&strip));
+    TEST_ASSERT_EQUAL(WS28_ERR_NONE, ws28_show_nb(&strip));
     irq_on = false;
-    TEST_ASSERT_EQUAL(WS28XX_ERR_BUSY, ws28xx_show_nb(&strip));
+    TEST_ASSERT_EQUAL(WS28_ERR_BUSY, ws28_show_nb(&strip));
     now += (uint64_t)strip.priv.gap * 4U * MS;
-    TEST_ASSERT_EQUAL(WS28XX_ERR_BUSY, ws28xx_show_nb(&strip));
+    TEST_ASSERT_EQUAL(WS28_ERR_BUSY, ws28_show_nb(&strip));
     now += 2U * MS;
-    TEST_ASSERT_EQUAL(WS28XX_ERR_DMA, ws28xx_show_nb(&strip));
+    TEST_ASSERT_EQUAL(WS28_ERR_DMA, ws28_show_nb(&strip));
 
     /* With the interrupt back, it goes on. */
     irq_on = true;
-    TEST_ASSERT_EQUAL(WS28XX_ERR_NONE, ws28xx_show_nb(&strip));
+    TEST_ASSERT_EQUAL(WS28_ERR_NONE, ws28_show_nb(&strip));
     TEST_ASSERT_EQUAL_UINT32(4U, frames);
 
     /* And the HAL refusing is said too. */
     now += 1000U * MS;
     start_result = HAL_ERROR;
-    TEST_ASSERT_EQUAL(WS28XX_ERR_HAL, ws28xx_show_nb(&strip));
+    TEST_ASSERT_EQUAL(WS28_ERR_HAL, ws28_show_nb(&strip));
     start_result = HAL_OK;
 }
 
@@ -936,32 +936,32 @@ static void test_no_dma_interrupt_is_an_error(void)
 
     /* The first frame never ends, and init() says so in bounded time. */
     irq_on = false;
-    TEST_ASSERT_EQUAL(WS28XX_ERR_DMA, init(COUNT));
+    TEST_ASSERT_EQUAL(WS28_ERR_DMA, init(COUNT));
     TEST_ASSERT_TRUE(now - called <= 10U * MS);
 
     called = now;
-    TEST_ASSERT_EQUAL(WS28XX_ERR_DMA, ws28xx_show(&strip));
+    TEST_ASSERT_EQUAL(WS28_ERR_DMA, ws28_show(&strip));
     TEST_ASSERT_TRUE(now - called <= 10U * MS);
 
     /* With the interrupt back, it goes on. */
     irq_on = true;
-    TEST_ASSERT_EQUAL(WS28XX_ERR_NONE, ws28xx_show(&strip));
+    TEST_ASSERT_EQUAL(WS28_ERR_NONE, ws28_show(&strip));
 }
 
 /*****************************************************************************************************/
 static void test_the_hal_refusing(void)
 {
     start_result = HAL_ERROR;
-    TEST_ASSERT_EQUAL(WS28XX_ERR_HAL, init(COUNT));
-    TEST_ASSERT_EQUAL(WS28XX_ERR_INVALID, ws28xx_set(&strip, 0U, 0xFFFFFFU));
-    TEST_ASSERT_EQUAL(WS28XX_ERR_INVALID, ws28xx_show(&strip));
+    TEST_ASSERT_EQUAL(WS28_ERR_HAL, init(COUNT));
+    TEST_ASSERT_EQUAL(WS28_ERR_INVALID, ws28_set(&strip, 0U, 0xFFFFFFU));
+    TEST_ASSERT_EQUAL(WS28_ERR_INVALID, ws28_show(&strip));
 
     start_result = HAL_OK;
-    TEST_ASSERT_EQUAL(WS28XX_ERR_NONE, init(COUNT));
+    TEST_ASSERT_EQUAL(WS28_ERR_NONE, init(COUNT));
     start_result = HAL_ERROR;
-    TEST_ASSERT_EQUAL(WS28XX_ERR_HAL, ws28xx_show(&strip));
+    TEST_ASSERT_EQUAL(WS28_ERR_HAL, ws28_show(&strip));
     start_result = HAL_OK;
-    TEST_ASSERT_EQUAL(WS28XX_ERR_NONE, ws28xx_show(&strip));
+    TEST_ASSERT_EQUAL(WS28_ERR_NONE, ws28_show(&strip));
 }
 
 /*****************************************************************************************************/
@@ -969,33 +969,33 @@ static void test_the_counter_stands_still_for_the_start(void)
 {
     /* Running as the user may have left it, with the setup not yet taken. */
     tim.CR1 = TIM_CR1_CEN;
-    TEST_ASSERT_EQUAL(WS28XX_ERR_NONE, init(COUNT));
+    TEST_ASSERT_EQUAL(WS28_ERR_NONE, init(COUNT));
     TEST_ASSERT_TRUE((tim.CR1 & TIM_CR1_CEN) != 0U);
 
     /* tearDown() fails it, if the counter was running at the start. */
-    TEST_ASSERT_EQUAL(WS28XX_ERR_NONE, ws28xx_show(&strip));
+    TEST_ASSERT_EQUAL(WS28_ERR_NONE, ws28_show(&strip));
     TEST_ASSERT_EQUAL_UINT32(3U, frames);
 }
 
 /*****************************************************************************************************/
-static void test_the_memory_ws28xx_size_gives_is_enough(void)
+static void test_the_memory_ws28_size_gives_is_enough(void)
 {
-    const uint16_t count[] = { 1U, COUNT, 500U, WS28XX_MAX };
+    const uint16_t count[] = { 1U, COUNT, 500U, WS28_MAX };
     const uint8_t  *end;
 
     for (uint32_t i = 0U; i < sizeof(count) / sizeof(count[0]); i++)
     {
         setUp();
-        TEST_ASSERT_EQUAL(WS28XX_ERR_NONE, init(count[i]));
-        TEST_ASSERT_EQUAL(WS28XX_ERR_NONE, ws28xx_fill(&strip, 0xFFFFFFU));
-        TEST_ASSERT_EQUAL(WS28XX_ERR_NONE, ws28xx_set(&strip, (uint16_t)(count[i] - 1U), 0xFFFFFFU));
-        TEST_ASSERT_EQUAL(WS28XX_ERR_NONE, ws28xx_show(&strip));
+        TEST_ASSERT_EQUAL(WS28_ERR_NONE, init(count[i]));
+        TEST_ASSERT_EQUAL(WS28_ERR_NONE, ws28_fill(&strip, 0xFFFFFFU));
+        TEST_ASSERT_EQUAL(WS28_ERR_NONE, ws28_set(&strip, (uint16_t)(count[i] - 1U), 0xFFFFFFU));
+        TEST_ASSERT_EQUAL(WS28_ERR_NONE, ws28_show(&strip));
 
         /* What the DMA reads is the end of the memory, to the byte or the half word. */
         TEST_ASSERT_EQUAL_UINT16(count[i] * 24U + 4U, last.length);
         end = &last.data[last.length * DMA_BYTES];
-        TEST_ASSERT_TRUE(end <= &memory[WS28XX_SIZE(count[i])]);
-        TEST_ASSERT_TRUE((end + DMA_BYTES) > &memory[WS28XX_SIZE(count[i])]);
+        TEST_ASSERT_TRUE(end <= &memory[WS28_SIZE(count[i])]);
+        TEST_ASSERT_TRUE((end + DMA_BYTES) > &memory[WS28_SIZE(count[i])]);
         TEST_ASSERT_TRUE(last.data >= &memory[count[i] * 3U]);
         check_ends();
         check_guard(count[i]);
@@ -1013,20 +1013,20 @@ static void test_memory_at_any_address(void)
         uint16_t count  = (uint16_t)(COUNT + (i / 2U));
 
         setUp();
-        memset(&start[WS28XX_SIZE(count)], GUARD_BYTE, GUARD - 1U);
-        TEST_ASSERT_EQUAL(WS28XX_ERR_NONE, ws28xx_init(&strip, &board.timer, CLOCK_MHZ, TIM_CHANNEL_1,
-                                                       start, count));
-        TEST_ASSERT_EQUAL(WS28XX_ERR_NONE, ws28xx_fill(&strip, 0xFF00FFU));
-        TEST_ASSERT_EQUAL(WS28XX_ERR_NONE, ws28xx_set(&strip, (uint16_t)(count - 1U), 0x00FF00U));
-        TEST_ASSERT_EQUAL(WS28XX_ERR_NONE, ws28xx_show(&strip));
-        TEST_ASSERT_EQUAL(WS28XX_ERR_NONE, ws28xx_show(&strip));
+        memset(&start[WS28_SIZE(count)], GUARD_BYTE, GUARD - 1U);
+        TEST_ASSERT_EQUAL(WS28_ERR_NONE, ws28_init(&strip, &board.timer, CLOCK_MHZ, TIM_CHANNEL_1,
+                                                   start, count));
+        TEST_ASSERT_EQUAL(WS28_ERR_NONE, ws28_fill(&strip, 0xFF00FFU));
+        TEST_ASSERT_EQUAL(WS28_ERR_NONE, ws28_set(&strip, (uint16_t)(count - 1U), 0x00FF00U));
+        TEST_ASSERT_EQUAL(WS28_ERR_NONE, ws28_show(&strip));
+        TEST_ASSERT_EQUAL(WS28_ERR_NONE, ws28_show(&strip));
         check_led(0U, 255U, 0U, 255U);
         check_led((uint16_t)(count - 2U), 255U, 0U, 255U);
         check_led((uint16_t)(count - 1U), 0U, 255U, 0U);
         check_ends();
         for (uint32_t k = 0U; k < (GUARD - 1U); k++)
         {
-            TEST_ASSERT_EQUAL_HEX8(GUARD_BYTE, start[WS28XX_SIZE(count) + k]);
+            TEST_ASSERT_EQUAL_HEX8(GUARD_BYTE, start[WS28_SIZE(count) + k]);
         }
         tearDown();
     }
@@ -1050,7 +1050,7 @@ static void test_the_setup_of_the_dma(void)
 #else
         ok = (reads == 1U) && ((writes == 4U) || ((writes == 2U) && !stub_tim_32b));
 #endif
-        TEST_ASSERT_EQUAL(ok ? WS28XX_ERR_NONE : WS28XX_ERR_INVALID, init(COUNT));
+        TEST_ASSERT_EQUAL(ok ? WS28_ERR_NONE : WS28_ERR_INVALID, init(COUNT));
         TEST_ASSERT_EQUAL_UINT32(ok ? 2U : 0U, frames);
         TEST_ASSERT_EQUAL_UINT32(ok ? 0U : 3U, tim.PSC);
     }
@@ -1058,13 +1058,13 @@ static void test_the_setup_of_the_dma(void)
     /* The direction CubeMX starts with. */
     setUp();
     dma[0].Init.Direction = DMA_PERIPH_TO_MEMORY;
-    TEST_ASSERT_EQUAL(WS28XX_ERR_INVALID, init(COUNT));
+    TEST_ASSERT_EQUAL(WS28_ERR_INVALID, init(COUNT));
 
     /* An address that stands still, which would send the first value for ever. */
     setUp();
 #if defined(STUB_GPDMA)
     dma[0].Init.SrcInc = DMA_SINC_FIXED;
-    TEST_ASSERT_EQUAL(WS28XX_ERR_INVALID, init(COUNT));
+    TEST_ASSERT_EQUAL(WS28_ERR_INVALID, init(COUNT));
 
     /* A linked list goes round, or has its widths elsewhere. */
     setUp();
@@ -1072,18 +1072,18 @@ static void test_the_setup_of_the_dma(void)
 #else
     dma[0].Init.MemInc = DMA_MINC_DISABLE;
 #endif
-    TEST_ASSERT_EQUAL(WS28XX_ERR_INVALID, init(COUNT));
+    TEST_ASSERT_EQUAL(WS28_ERR_INVALID, init(COUNT));
 }
 
 /*****************************************************************************************************/
 static void test_the_colour_macros(void)
 {
-    TEST_ASSERT_EQUAL_HEX32(0x010203U, WS28XX_RGB(1U, 2U, 3U));
-    TEST_ASSERT_EQUAL_HEX32(0xFF00FFU, WS28XX_RGB(0x1FFU, 0x100U, 0xFFU));
-    TEST_ASSERT_EQUAL_HEX32(0xF80000U, WS28XX_RGB565(0xF800U));
-    TEST_ASSERT_EQUAL_HEX32(0x00FC00U, WS28XX_RGB565(0x07E0U));
-    TEST_ASSERT_EQUAL_HEX32(0x0000F8U, WS28XX_RGB565(0x001FU));
-    TEST_ASSERT_EQUAL_HEX32(0xF8FCF8U, WS28XX_RGB565(0xFFFFU));
+    TEST_ASSERT_EQUAL_HEX32(0x010203U, WS28_RGB(1U, 2U, 3U));
+    TEST_ASSERT_EQUAL_HEX32(0xFF00FFU, WS28_RGB(0x1FFU, 0x100U, 0xFFU));
+    TEST_ASSERT_EQUAL_HEX32(0xF80000U, WS28_RGB565(0xF800U));
+    TEST_ASSERT_EQUAL_HEX32(0x00FC00U, WS28_RGB565(0x07E0U));
+    TEST_ASSERT_EQUAL_HEX32(0x0000F8U, WS28_RGB565(0x001FU));
+    TEST_ASSERT_EQUAL_HEX32(0xF8FCF8U, WS28_RGB565(0xFFFFU));
 }
 
 /*****************************************************************************************************/
@@ -1092,35 +1092,35 @@ static void call_with_null(int which)
     switch (which)
     {
     case 0:
-        (void)ws28xx_init(NULL, &board.timer, CLOCK_MHZ, TIM_CHANNEL_1, memory, COUNT);
+        (void)ws28_init(NULL, &board.timer, CLOCK_MHZ, TIM_CHANNEL_1, memory, COUNT);
         break;
 
     case 1:
-        (void)ws28xx_init(&strip, NULL, CLOCK_MHZ, TIM_CHANNEL_1, memory, COUNT);
+        (void)ws28_init(&strip, NULL, CLOCK_MHZ, TIM_CHANNEL_1, memory, COUNT);
         break;
 
     case 2:
-        (void)ws28xx_init(&strip, &board.timer, CLOCK_MHZ, TIM_CHANNEL_1, NULL, COUNT);
+        (void)ws28_init(&strip, &board.timer, CLOCK_MHZ, TIM_CHANNEL_1, NULL, COUNT);
         break;
 
     case 3:
-        (void)ws28xx_set(NULL, 0U, 0U);
+        (void)ws28_set(NULL, 0U, 0U);
         break;
 
     case 4:
-        (void)ws28xx_fill(NULL, 0U);
+        (void)ws28_fill(NULL, 0U);
         break;
 
     case 5:
-        (void)ws28xx_brightness(NULL, 0U);
+        (void)ws28_brightness(NULL, 0U);
         break;
 
     case 6:
-        (void)ws28xx_show_nb(NULL);
+        (void)ws28_show_nb(NULL);
         break;
 
     default:
-        (void)ws28xx_show(NULL);
+        (void)ws28_show(NULL);
         break;
     }
 }
@@ -1128,7 +1128,7 @@ static void call_with_null(int which)
 /*****************************************************************************************************/
 static void test_a_null_is_stopped(void)
 {
-    TEST_ASSERT_EQUAL(WS28XX_ERR_NONE, init(COUNT));
+    TEST_ASSERT_EQUAL(WS28_ERR_NONE, init(COUNT));
     assert_expected = true;
 
     for (volatile int i = 0; i < NULL_CALLS; i++)
@@ -1163,7 +1163,7 @@ int main(void)
     RUN_TEST(test_no_dma_interrupt_is_an_error);
     RUN_TEST(test_the_hal_refusing);
     RUN_TEST(test_the_counter_stands_still_for_the_start);
-    RUN_TEST(test_the_memory_ws28xx_size_gives_is_enough);
+    RUN_TEST(test_the_memory_ws28_size_gives_is_enough);
     RUN_TEST(test_memory_at_any_address);
     RUN_TEST(test_the_setup_of_the_dma);
     RUN_TEST(test_the_colour_macros);
